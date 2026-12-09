@@ -105,8 +105,23 @@ afterEach(() =>
     .forEach((dispose) => dispose()),
 )
 
-function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigModel; preferred?: string } = {}) {
+function fixture(
+  input: {
+    session?: Commit
+    agents?: Agent[]
+    config?: ConfigModel
+    preferred?: string
+    /** The provider every model belongs to. `opencode` exercises the supply policy that excludes its free models. */
+    provider?: string
+    /** Model IDs that charge for input; every other model lists no cost and is free. */
+    paid?: readonly string[]
+  } = {},
+) {
   const directory = `/selection-test/${crypto.randomUUID()}`
+  const providerID = input.provider ?? "provider"
+
+  const cost = (id: string) =>
+    input.paid?.includes(id) ? [{ input: 5, output: 0, cache: { read: 0, write: 0 } }] : []
 
   // SAFETY: fixture transitions clear the route as well as selecting session IDs.
   const [state, set] = createStore({
@@ -118,18 +133,18 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
     agents: input.agents ?? [agent("build"), agent("plan")],
     config: input.config,
     sessions: Object.fromEntries([["ses_a", input.session]]),
-    providers: [{ id: "provider", name: "Provider", package: "@ai-sdk/test", activation: "enabled" }],
+    providers: [{ id: providerID, name: "Provider", package: "@ai-sdk/test", activation: "enabled" }],
     models: ["a", "b", "c"].map((id) => ({
       id,
       modelID: id,
-      providerID: "provider",
+      providerID,
       name: `Model ${id}`,
       settings: {},
       headers: {},
       capabilities: { tools: true, input: ["text"], output: ["text"] },
       variants: ["low", "high"].map((id) => ({ id, settings: {} })),
       time: { released: 1 },
-      cost: [],
+      cost: cost(id),
       status: "active",
       enabled: true,
       limit: { context: 128_000, output: 8192 },
@@ -583,4 +598,50 @@ test.each([1, -1] as const)("cycles %p from outside recents to the correct end a
   expect(local.model.current()?.id).toBe(direction === 1 ? "c" : "b")
   local.model.cycle(direction)
   expect(local.model.current()?.id).toBe(direction === 1 ? "b" : "c")
+})
+
+// RDAI offers no upstream free models, so OpenCode's zero-cost rows never reach a list or a default.
+test("leaves OpenCode's free models out of every list the picker reads", () => {
+  const f = fixture({ provider: "opencode", paid: ["b"] })
+  const { local } = f.mount()
+  expect(local.model.list().map((item) => item.id)).toEqual(["b"])
+})
+
+test("a configured free model falls back to an offered model", () => {
+  const f = fixture({
+    provider: "opencode",
+    paid: ["b"],
+    config: { providerID: "opencode", model: "a" },
+  })
+
+  const { local } = f.mount()
+  expect(local.model.current()?.id).toBe("b")
+})
+
+test("recents skip free models instead of selecting them", () => {
+  const f = fixture({ provider: "opencode", paid: ["b", "c"] })
+  f.setPreferences("recent", [
+    { providerID: "opencode", modelID: "a" },
+    { providerID: "opencode", modelID: "c" },
+  ])
+  const { local } = f.mount()
+  expect(local.model.current()?.id).toBe("c")
+})
+
+test("keeps an explicitly chosen free model rather than replacing it with another", () => {
+  const f = fixture({
+    provider: "opencode",
+    paid: ["b"],
+    session: { agent: "build", model: { providerID: "opencode", id: "a" } },
+  })
+
+  const { local } = f.mount()
+  expect(local.model.current()).toBeUndefined()
+})
+
+test("no offered model leaves the selection empty", () => {
+  const f = fixture({ provider: "opencode" })
+  const { local } = f.mount()
+  expect(local.model.list()).toEqual([])
+  expect(local.model.current()).toBeUndefined()
 })

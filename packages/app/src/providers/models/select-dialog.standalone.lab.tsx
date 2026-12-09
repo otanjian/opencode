@@ -71,6 +71,7 @@ const models: LabModel[] = [
     outputCost: 3,
     variants: { fast: {}, thinking: {} },
   }),
+  // RDAI's supply keeps free models out of the picker, so this fixture covers the grouping the picker still owns.
   makeModel({
     id: "big-pickle",
     name: "Big Pickle",

@@ -26,6 +26,7 @@ import {
   type ProviderDialogEffect,
   type ProviderDialogEvent,
 } from "./dialog-machine"
+import { offeredCatalogModels } from "@/providers/models/models"
 import { connectMethods, type ProviderConnectEffect, type ProviderConnectEvent } from "./machine"
 
 const signInDefaults = new Map([["google-ai-plan", { modelID: "gemini-4-hydrogen", variant: "high" }]])
@@ -103,8 +104,10 @@ export function createProviderDialogController(options: {
   const connectionModels = createMemo(() => {
     const ids = new Set(connectionProviders().map((item) => item.id))
 
-    return (data.location.model.list(location) ?? []).filter(
-      (model) => ids.has(model.providerID) && model.enabled && model.status !== "deprecated",
+    return offeredCatalogModels(
+      (data.location.model.list(location) ?? []).filter(
+        (model) => ids.has(model.providerID) && model.enabled && model.status !== "deprecated",
+      ),
     )
   })
 

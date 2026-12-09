@@ -30,7 +30,7 @@ const workspace: Groups = [
   },
   {
     provider: { id: "opencode", name: "Acme / OpenCode Zen" },
-    models: models("opencode", ["Claude Opus 5.5", "Claude Sonnet 5", "GPT-5.6", "Gemini 3 Pro", "Big Pickle"]),
+    models: models("opencode", ["Claude Opus 5.5", "Claude Sonnet 5", "GPT-5.6", "Gemini 3 Pro"]),
   },
 ]
 

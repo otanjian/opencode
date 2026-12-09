@@ -5,7 +5,6 @@ import { batch, createEffect, createMemo, createRoot, createSignal, onCleanup, u
 import { Predicate, Schema, SchemaGetter } from "effect"
 import { useModels } from "@/providers/models/models"
 import { useSettings } from "@/settings/model"
-import { useProviders } from "@/providers/catalog/providers"
 import { retryCatalog } from "@/providers/catalog/retry"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
@@ -314,7 +313,6 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const data = useData()
     const serverSDK = useServerSDK()
     const platform = usePlatform()
-    const providers = useProviders(() => sdk().directory)
     const models = useModels()
     const settings = useSettings()
     const configuredModel = useConfiguredModel()
@@ -341,7 +339,6 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     })
 
     const agentsVisible = createMemo(() => settings.visibility.customAgents() || hasCustomAgent(list()))
-    const connected = createMemo(() => new Set(providers.connected().map((item) => item.id)))
 
     // The location object is rebuilt whenever its info loads, so key on the folder: reopening the same workspace
     // would close it and drop a commit still waiting for its echo.
@@ -364,11 +361,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     // A draft's selection is this provider's own, so two drafts on one workspace choose independently.
     const [draft, setDraft] = createSignal<Selection>()
 
-    const validModel = (model: Pick<ModelKey, "providerID" | "modelID">) => {
-      const provider = providers.all().get(model.providerID)
-
-      return !!provider?.models[model.modelID] && connected().has(model.providerID)
-    }
+    // A model must still be listed: the app does not offer the models it filters out, such as OpenCode's free models.
+    const validModel = (model: Pick<ModelKey, "providerID" | "modelID">) => !!models.find(model)
 
     const firstModel = (...items: Array<() => ModelKey | undefined>) => {
       for (const item of items) {
@@ -397,14 +391,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     }
 
     const defaultModel = () => {
-      for (const provider of providers.connected()) {
-        const first = Object.values(provider.models)[0]
+      const first = models.list()[0]
 
-        if (!first) continue
-        const model = { providerID: provider.id, modelID: first.id }
-
-        if (validModel(model)) return model
-      }
+      return first ? { providerID: first.provider.id, modelID: first.id } : undefined
     }
 
     const fallback = createMemo(() => firstModel(configuredModel, recentModel, defaultModel))

@@ -85,7 +85,7 @@ export function Composer(props: {
             model={props.model.model.selection}
             label={modelLabel()}
             onClose={props.model.restoreFocus}
-            onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
+            onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid />)}
           />
         }
       />
