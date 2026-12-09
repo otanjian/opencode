@@ -26,6 +26,8 @@ import { useWorkspacesPrefetch } from "./workspaces/queries"
 import { SettingsProjects } from "./workspaces/projects"
 import { SettingsExtensions } from "./providers/extensions"
 import { SettingsAbout } from "./about/about"
+import { createRsmAccount } from "@/runtime/rsm/account"
+import { SettingsAccount } from "./account/account"
 import { SettingsServerDataScope } from "./server-scope"
 import { SettingsNavigation, SettingsPanel, type SettingsNavGroup } from "./navigation"
 import { SettingsProjectGeneral } from "./workspaces/project"
@@ -65,6 +67,10 @@ const experimentalTab = [
 ] as const
 
 const aboutTab = [{ value: "about", icon: pageIcons.about, label: "settings.tab.about" }] as const
+
+const accountTab = [
+  { value: "account", icon: pageIcons.account, label: "settings.tab.account", menuOnly: true },
+] as const
 
 const nestedProjectTabs = [
   { value: "general", icon: pageIcons.projects, label: "settings.general.section.general" },
@@ -171,6 +177,7 @@ function RootSettings() {
   const dialog = useDialog()
   const surface = useSettingsSurface()
   const inventory = useSettingsServers()
+  const account = createRsmAccount()
 
   const [state, setState] = createStore<{ worktreeFilterReset: number; modelProvider: string | undefined }>({
     worktreeFilterReset: 0,
@@ -178,6 +185,14 @@ function RootSettings() {
   })
 
   const multiple = createMemo(() => inventory().length > 1)
+
+  // The account tab exists while the enterprise mode reports itself on. A route that names it also shows it before
+  // the first status arrives, so a direct link is not thrown away while Kobalte looks for its trigger.
+  const showAccount = createMemo(() => {
+    const view = surface.view()
+
+    return account.visible() || (view.type === "root" && view.tab === "account")
+  })
 
   // The selected server while its pages can load; an unreachable one shows its pages' unavailable state instead.
   const reachable = createMemo(() => {
@@ -194,6 +209,9 @@ function RootSettings() {
     if (view.type !== "root") return
 
     if (view.tab === "experimental" && !experimentalSettingsAvailable) surface.open("general")
+
+    // The account page only exists while the enterprise mode is on; a direct link falls back once the mode is known.
+    if (view.tab === "account" && account.status() !== undefined && !account.visible()) surface.open("general")
   })
 
   const selectServer = (server: ServerConnection.Any) => surface.selectServer(ServerConnection.key(server))
@@ -233,6 +251,7 @@ function RootSettings() {
             ? experimentalTab.map((item) => ({ ...item, label: language.t(item.label) }))
             : []),
           ...aboutTab.map((item) => ({ ...item, label: language.t(item.label) })),
+          ...(showAccount() ? accountTab.map((item) => ({ ...item, label: language.t(item.label) })) : []),
         ],
       },
     ].filter((group) => group.items.length > 0),
@@ -270,6 +289,13 @@ function RootSettings() {
       </SettingsPanel>
       <SettingsPanel value="about" class="settings-about">
         <SettingsAbout active={surface.view().tab === "about"} />
+      </SettingsPanel>
+      {/* The panel stays registered so a routed account tab is selectable before the first status arrives; the
+          trigger and its content only appear once the enterprise mode reports itself on. */}
+      <SettingsPanel value="account">
+        <Show when={showAccount()}>
+          <SettingsAccount account={account} />
+        </Show>
       </SettingsPanel>
       <Show
         when={reachable()}

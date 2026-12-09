@@ -4,6 +4,7 @@ import type { Accessor } from "solid-js"
 import type { DesktopMenuAction, DesktopZoomLevel } from "@/shell/commands/desktop-menu"
 import type { DraftStore } from "@/runtime/persistence/drafts"
 import type { Bridge } from "@opencode/plugin/gui/host"
+import type { RsmPlatform } from "@/runtime/platform/rsm"
 
 type PickerPaths = string | string[] | null
 
@@ -90,10 +91,13 @@ type PlatformBase = {
   startFileDrag?(path: string): Promise<boolean>
 
   /**
-   * Observe `opencode://` links opened with the app (desktop only). Links that arrived before the first listener
+   * Observe `rongdaai://` links opened with the app (desktop only). Links that arrived before the first listener
    * are delivered to it at once.
    */
   onDeepLinks?(listener: (urls: string[]) => void): () => void
+
+  /** The channel's deep-link scheme, so only this channel's links open (desktop only). */
+  deepLinkScheme?: string
 
   /** Observe native drag cancellation that does not reach the renderer event loop. */
   onDragCancel?(callback: () => void): () => void
@@ -181,6 +185,9 @@ type PlatformBase = {
 
   /** GUI plugin bridge to the main-process plugin host (desktop only). */
   plugins?: Bridge
+
+  /** The enterprise account behind the local server (desktop only, and only while `rsm_desktop` is on). */
+  rsm?: RsmPlatform
 }
 
 export type Platform = PlatformBase &

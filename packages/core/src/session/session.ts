@@ -1,5 +1,6 @@
 export * as Session from "./session.js"
 
+import { RsmRuntime } from "../rsm-runtime.js"
 import { DateTime, Effect, Fiber, Scope } from "effect"
 import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
@@ -213,6 +214,11 @@ export const make = Effect.fn("Session.make")(function* () {
   ) {
     const session = yield* get(sessionID)
     yield* requireOpen(session)
+    if (RsmRuntime.current())
+      yield* Effect.tryPromise({
+        try: () => RsmRuntime.requireTool(session.agent ?? "", "shell"),
+        catch: () => new ShellStartError({ sessionID, message: "Enterprise agent shell authorization denied" }),
+      })
     // The server owns completion recording even if the submitting client disconnects.
     const running = yield* Effect.gen(function* () {
       const started = yield* SessionShell.start({ session, command: input.command }).pipe(

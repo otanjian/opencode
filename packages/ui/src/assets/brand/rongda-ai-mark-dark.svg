@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 440" role="img" aria-labelledby="title desc">
+  <title id="title">容大AI 深色背景图形标</title>
+  <desc id="desc">适用于深色背景的蓝绿色容大AI图形标</desc>
+  <path d="M72 48v218c0 76 57 126 142 126s142-50 142-126v-54" fill="none" stroke="#079BD3" stroke-width="72" stroke-linecap="butt" stroke-linejoin="round"/>
+  <path d="M180 30h254v84H264v206h-84V30z" fill="#43A238"/>
+  <path d="M180 30h254" fill="none" stroke="#43A238" stroke-width="6"/>
+</svg>

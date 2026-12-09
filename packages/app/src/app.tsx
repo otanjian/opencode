@@ -19,6 +19,7 @@ import {
   type ParentProps,
 } from "solid-js"
 import { Dynamic } from "solid-js/web"
+import { PRODUCT_NAME } from "@/runtime/brand"
 import { CommandProvider } from "@/shell/commands/command"
 import { DesktopCommands } from "@/shell/commands/desktop"
 import { KeySequenceHint } from "@/shell/commands/key-sequence"
@@ -75,7 +76,7 @@ export function AppBaseProviders(
 
   return (
     <MetaProvider>
-      <Title>OpenCode</Title>
+      <Title>{PRODUCT_NAME}</Title>
       <Font />
       <ThemeProvider onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
         <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>

@@ -57,7 +57,7 @@ export function LoadingSplash(props: {
             "bg-v2-background-bg-base": !props.deep,
           }}
         >
-          <Splash class="w-16 h-20 opacity-50 animate-pulse" />
+          <Splash class="size-16 opacity-50 animate-pulse" />
         </div>
       }
     >
@@ -73,18 +73,15 @@ export function LoadingSplash(props: {
           "padding-inline": "32px",
         }}
         onAnimationEnd={(event) => {
-          if (event.animationName === "first-launch-wordmark-draw") props.onDrawEnd()
+          if (event.animationName === "first-launch-brand-fade") props.onDrawEnd()
         }}
       >
         <div class="relative size-full">
           <div class="absolute inset-x-0 top-[25.375%]">
             <div class="mx-auto w-full max-w-[720px]">
-              <Wordmark
-                outline
-                fade={false}
-                muted={false}
-                class="mx-auto block h-auto w-4/5 text-v2-icon-icon-faint opacity-50"
-              />
+              <div data-slot="first-launch-brand">
+                <Wordmark muted={false} class="mx-auto block h-auto w-4/5 text-v2-icon-icon-faint opacity-50" />
+              </div>
             </div>
           </div>
         </div>

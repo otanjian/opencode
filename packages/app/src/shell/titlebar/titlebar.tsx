@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch, untrack } from "solid-js"
 import { Portal } from "solid-js/web"
-import { useLocation } from "@solidjs/router"
+import { useLocation, useNavigate } from "@solidjs/router"
 import { uuid } from "@opencode/util/uuid"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { IconButton } from "@opencode/ui/icon-button"
@@ -48,6 +48,7 @@ import { useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
 import { ActivityRing } from "@opencode/ui/activity-ring"
 import { RecentlyClosedTabsMenu } from "./recently-closed-tabs-menu"
 import { SidebarAction, useSidebarHomeLabel } from "./sidebar-action"
+import { SidebarAccount } from "./sidebar-account"
 import { useSettingsCommand, useSettingsDialog } from "@/settings/command"
 import { TitlebarItems, useTitlebarItems } from "@/runtime/plugin/titlebar-items"
 import { createRouteTabSync } from "./route-sync"
@@ -98,6 +99,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
   const openSettings = useSettingsDialog()
   const dialog = useDialog()
   const location = useLocation()
+  const navigate = useNavigate()
   const mobile = createMediaQuery("(max-width: 767px)")
   const bottom = createMemo(() => mobile() && settings.general.mobileTitlebarPosition() === "bottom")
   const mobileTop = createMemo(() => platform.platform === "web" && mobile() && !bottom())
@@ -317,6 +319,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                   return true
                 }
 
+                case "agents-tools":
                 case "automations":
                 case "settings":
                 case "connect":
@@ -483,6 +486,19 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
             const firstSidebarAction = () => (
               <Show when={projectNavigation() || settings.appearance.navigationPrototype()} fallback={homeButton(true)}>
                 {newSessionButton()}
+              </Show>
+            )
+
+            const agentsToolsButton = () => (
+              <Show when={platform.platform === "desktop"}>
+                <SidebarAction
+                  action="vertical-tabs-agents-tools"
+                  icon="brain"
+                  label={language.t("sidebar.agentsAndTools")}
+                  keybind={[]}
+                  current={layout.route().type === "agents-tools"}
+                  onClick={() => navigate("/agents-tools")}
+                />
               </Show>
             )
 
@@ -1055,6 +1071,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                           fallback={
                                             <>
                                               {searchButton(true)}
+                                              {agentsToolsButton()}
                                               {automationsButton(true)}
                                               <Show when={projectNavigation()} fallback={newSessionButton()}>
                                                 {settingsButton()}
@@ -1063,6 +1080,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                           }
                                         >
                                           {homeButton(true)}
+                                          {agentsToolsButton()}
                                           {automationsButton(true)}
                                           {settingsButton()}
                                         </Show>
@@ -1085,6 +1103,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                               actions={
                                                 <>
                                                   {homeButton(true)}
+                                                  {agentsToolsButton()}
                                                   {automationsButton(true)}
                                                   {settingsButton()}
                                                 </>
@@ -1128,6 +1147,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         <TitlebarItems items={titlebarItems} vertical />
                                       </div>
                                     </Show>
+                                    <SidebarAccount />
                                   </Portal>
                                 )}
                               </Show>

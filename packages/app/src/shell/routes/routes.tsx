@@ -24,6 +24,10 @@ const DraftRoute = lazy(() => import("@/new-session/route").then((module) => ({ 
 
 const SettingsScreen = lazy(() => import("@/settings/shell").then((module) => ({ default: module.SettingsScreen })))
 
+const AgentsToolsScreen = lazy(() =>
+  import("@/agents-tools/route").then((module) => ({ default: module.AgentsToolsScreen })),
+)
+
 const AutomationsScreen = lazy(() =>
   import("@/automations/route").then((module) => ({ default: module.AutomationsScreen })),
 )
@@ -50,6 +54,8 @@ export function preloadRoute(url: string) {
 
   if (pathname === "/settings") return SettingsScreen.preload().then(() => undefined)
 
+  if (pathname === "/agents-tools") return AgentsToolsScreen.preload().then(() => undefined)
+
   if (pathname === "/automations") return AutomationsScreen.preload().then(() => undefined)
 
   if (/^\/server\/[^/]+\/session\/[^/]+$/.test(pathname))
@@ -62,6 +68,7 @@ export function AppRoutes() {
   return (
     <Route component={AppLayout}>
       <Route path="/" component={Home} />
+      <Route path="/agents-tools" component={AgentsToolsScreen} />
       <Route path="/automations" component={AutomationsScreen} />
       <Route path="/settings" component={SettingsScreen} />
       <Route

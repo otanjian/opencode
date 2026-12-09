@@ -16,6 +16,7 @@ import {
 import { constants, homedir, hostname, setPriority, tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { brandChannel } from "@opencode/util/brand"
 import { prepareDevElectron } from "./dev-electron"
 import { downloadCliToResources, windowsify } from "./utils"
 
@@ -109,15 +110,17 @@ function buildWebUi() {
 }
 
 function defaultDevUserData() {
+  const appID = brandChannel("dev").appID
+
   if (process.platform === "win32") {
-    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "ai.opencode.desktop.dev")
+    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), appID)
   }
 
   if (process.platform === "darwin") {
-    return join(homedir(), "Library", "Application Support", "ai.opencode.desktop.dev")
+    return join(homedir(), "Library", "Application Support", appID)
   }
 
-  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "ai.opencode.desktop.dev")
+  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), appID)
 }
 
 function isPidAlive(pid: number) {
@@ -175,7 +178,9 @@ function hasLiveRegisteredService(serviceFile: string) {
   if (!existsSync(serviceFile)) return false
 
   try {
-    const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(RegisteredServicePid)(readFileSync(serviceFile, "utf8")))
+    const decoded = Option.getOrUndefined(
+      Schema.decodeUnknownOption(RegisteredServicePid)(readFileSync(serviceFile, "utf8")),
+    )
 
     return decoded ? isPidAlive(decoded.pid) : false
   } catch {
@@ -190,8 +195,13 @@ function cloneLockedDevProfile() {
   const sourceDir = defaultDevUserData()
 
   if (!isProfileLocked(sourceDir)) return
-  const slug = createHash("sha1").update(import.meta.dirname).digest("hex").slice(0, 8)
-  const cloneDir = join(tmpdir(), `opencode-desktop-dev-${slug}`)
+
+  const slug = createHash("sha1")
+    .update(import.meta.dirname)
+    .digest("hex")
+    .slice(0, 8)
+
+  const cloneDir = join(tmpdir(), `rdai-desktop-dev-${slug}`)
   mkdirSync(cloneDir, { recursive: true })
 
   const sourceDb = join(sourceDir, "drafts.sqlite")
@@ -226,7 +236,7 @@ function cloneLockedDevProfile() {
   process.env.OPENCODE_DESKTOP_REUSE_SERVER = "1"
   process.env.OPENCODE_DESKTOP_ISOLATED_SERVER = "0"
   process.env.OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT ??= "0"
-  console.log(`OpenCode Dev is already running; cloned UI state into ${cloneDir} and reusing live background server`)
+  console.log(`RDAI Dev is already running; cloned UI state into ${cloneDir} and reusing live background server`)
 }
 
 async function startDesktop(args: string[]) {

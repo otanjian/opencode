@@ -14,6 +14,11 @@ const out = path.resolve(dir, "../../dist/desktop")
 
 const cli = getCurrentCli()
 
+const channel = resolveChannel()
+
+const artifact = (target: string, extension: string) =>
+  `${channel === "prod" ? "rdai-desktop" : `rdai-desktop-${channel}`}-${target}-${cli.cpu}.${extension}`
+
 const os =
   new Map([
     ["darwin", "mac"],
@@ -36,7 +41,7 @@ if (app) {
   // The installer uses the channel's icons; the rest of the app is already built and signed.
   await $`bun ./script/copy-icons.ts ${resolveChannel()}`
   await $`bunx electron-builder ${flags} --prepackaged ${app}`
-  await cp(`dist/opencode-desktop-win-${cli.cpu}.exe`, path.join(out, `opencode-desktop-win-${cli.cpu}.exe`))
+  await cp(`dist/${artifact("win", "exe")}`, path.join(out, artifact("win", "exe")))
 }
 
 if (!app && os === "linux") {
@@ -52,7 +57,7 @@ if (!app && os === "mac") {
 
   if (bundles.length !== 1) throw new Error(`Expected one .app bundle in ${parent}, found ${bundles.join(", ")}`)
   await writeUpdateConfig(path.join(parent, bundles[0], "Contents", "Resources"))
-  await $`tar -cf ${path.join(out, `opencode-desktop-mac-${cli.cpu}.app.tar`)} -C ${parent} ${bundles[0]}`
+  await $`tar -cf ${path.join(out, artifact("mac", "app.tar"))} -C ${parent} ${bundles[0]}`
 }
 
 if (!app && os === "win") {
@@ -63,14 +68,16 @@ if (!app && os === "win") {
 }
 
 // electron-builder writes resources/app-update.yml only for dmg, zip and nsis targets, not for --dir builds.
-// electron-updater reads its feed from that file, so write the one those targets would: every publish option, as JSON
-// scalars are valid YAML.
+// electron-updater reads its feed from that file and stays disabled without it, so until a RDAI feed exists the file
+// is not written at all.
 async function writeUpdateConfig(resources: string) {
-  const name: string = (await Bun.file("package.json").json()).name
+  const publish = getConfig().publish
+
+  if (!publish) return
 
   const config = {
-    ...getConfig().publish,
-    updaterCacheDirName: `${name.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater`,
+    ...publish,
+    updaterCacheDirName: `rdai-desktop-${channel}-updater`,
   }
 
   await Bun.write(

@@ -33,6 +33,19 @@ export function ready(data: Data): ServerReadyData {
 }
 
 /** The Basic credential for a request to the sidecar origin, or undefined for any other URL. */
+const enterpriseCredentials = new Map<string, Data>()
+
+export function enterprise(url: string, password?: string) {
+  if (password) enterpriseCredentials.set(url, { url, password })
+  else enterpriseCredentials.delete(url)
+}
+
+export function rendererAuthorization(url: string) {
+  if (!URL.canParse(url)) return
+
+  return authorization(current, url) ?? authorization(enterpriseCredentials.get(new URL(url).origin), url)
+}
+
 export function authorization(sidecar: Data | undefined, url: string) {
   if (!sidecar?.password || !URL.canParse(url)) return
 

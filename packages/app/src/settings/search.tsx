@@ -15,6 +15,7 @@ import { useSettingsServers } from "./servers/inventory"
 import { canIndexServerSettings } from "./servers/machine"
 import { useSettingsSurface } from "./surface"
 import { useSettings } from "./model"
+import { createRsmAccount } from "@/runtime/rsm/account"
 import { rankSettings, type SettingsSearchResult } from "./search-results"
 import { settingsSearchIndex } from "./search-index"
 import { SettingsSearchEmpty } from "./search-empty"
@@ -256,6 +257,7 @@ export function createSettingsSearchCatalog() {
   const servers = useSettingsServers()
   const surface = useSettingsSurface()
   const settings = useSettings()
+  const account = createRsmAccount()
   const mobile = createMediaQuery("(max-width: 767px)")
 
   const inventory = createMemo(() =>
@@ -276,6 +278,8 @@ export function createSettingsSearchCatalog() {
       servers: inventory(),
       selected: surface.server()?.key,
       desktop: platform.platform === "desktop",
+      // The account page only opens while the enterprise mode reports itself on.
+      enterprise: account.visible(),
       linux: platform.platform === "desktop" && platform.os === "linux",
       browser: platform.platform === "desktop",
       mobile: mobile(),

@@ -28,12 +28,32 @@ type SettingsNavItem = {
   icon: ComponentProps<typeof Icon>["name"]
   disabled?: boolean
   onPrefetch?: () => void
+  /** The compact page menu lists this page; its desktop entry lives outside Settings. */
+  menuOnly?: boolean
 }
 
 export type SettingsNavGroup = {
   label?: string
   action?: JSX.Element
   items: readonly SettingsNavItem[]
+}
+
+function SettingsNavTrigger(props: { item: SettingsNavItem }) {
+  return (
+    <Tabs.Trigger
+      value={props.item.value}
+      class={props.item.menuOnly ? "!hidden" : undefined}
+      disabled={props.item.menuOnly || props.item.disabled}
+      onPointerEnter={(event: PointerEvent) => {
+        if (props.item.disabled || event.pointerType === "touch") return
+        props.item.onPrefetch?.()
+      }}
+      onFocus={() => !props.item.disabled && props.item.onPrefetch?.()}
+    >
+      <Icon name={props.item.icon} />
+      {props.item.label}
+    </Tabs.Trigger>
+  )
 }
 
 // Tabs make a panel with nothing to Tab to a Tab stop of its own, which rings the whole page and does nothing.
@@ -193,22 +213,7 @@ export function SettingsNavigation(props: {
                         {group.action}
                       </div>
                     </Show>
-                    <For each={group.items}>
-                      {(item) => (
-                        <Tabs.Trigger
-                          value={item.value}
-                          disabled={item.disabled}
-                          onPointerEnter={(event: PointerEvent) => {
-                            if (item.disabled || event.pointerType === "touch") return
-                            item.onPrefetch?.()
-                          }}
-                          onFocus={() => !item.disabled && item.onPrefetch?.()}
-                        >
-                          <Icon name={item.icon} />
-                          {item.label}
-                        </Tabs.Trigger>
-                      )}
-                    </For>
+                    <For each={group.items}>{(item) => <SettingsNavTrigger item={item} />}</For>
                   </div>
                 )}
               </For>

@@ -25,6 +25,7 @@ export type {
   Result,
 } from "@opencode/schema/tool"
 
+import { RsmRuntime } from "./rsm-runtime.js"
 import { ToolDefinition, type ToolCall } from "@opencode/ai/effect"
 import { CodeMode } from "@opencode/codemode"
 import { RegistrationError, Tool } from "@opencode/schema/tool"
@@ -643,7 +644,8 @@ const layer = Layer.effect(
         Effect.gen(function* () {
           const policy = input ?? PermissionPolicy.empty
           // Without Code Mode its tools would be unreachable, so expose them as direct tools instead.
-          const codeModeEnabled = codeModeAvailable(policy)
+          const enterprise = RsmRuntime.current()
+          const codeModeEnabled = !enterprise && codeModeAvailable(policy)
           const mode = options?.mode ?? CodeModeTool.plain
           const data = state.get()
           if (catalogData !== data) {
@@ -655,6 +657,12 @@ const layer = Layer.effect(
           const direct = new Map<string, Tool.Info>()
           const codemodeEntries: Array<[string, Tool.Info]> = []
           for (const [name, tool] of data.tools) {
+            if (
+              enterprise &&
+              !Object.hasOwn(enterprise.binding.tools, name) &&
+              !(name === "skill" && enterprise.binding.skills.length)
+            )
+              continue
             if (hidden?.has(name)) continue
             if (PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {
@@ -811,7 +819,7 @@ const layer = Layer.effect(
         }),
       ),
       check: Effect.fn("Tool.check")(function* (input) {
-        if (PermissionPolicy.isActionDenied(input.policy, "execute")) {
+        if (RsmRuntime.current() || PermissionPolicy.isActionDenied(input.policy, "execute")) {
           return {
             ok: false,
             error: { kind: "ExecutionFailure", message: "Code Mode is disabled for this agent" },

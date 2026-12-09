@@ -22,6 +22,8 @@ export function settingsSearchIndex(input: {
   /** The server per-server pages show; only its settings and projects are indexed. */
   selected?: string
   desktop: boolean
+  /** The enterprise account is on, so its page can open. */
+  enterprise: boolean
   linux: boolean
   browser: boolean
   mobile: boolean
@@ -97,6 +99,8 @@ export function settingsSearchIndex(input: {
   clientSettings.forEach((entry) => {
     if (entry.available === "desktop" && !input.desktop) return
 
+    if (entry.available === "enterprise" && !input.enterprise) return
+
     if (entry.available === "linux" && !input.linux) return
 
     if (entry.available === "browser" && !input.browser) return
@@ -104,6 +108,7 @@ export function settingsSearchIndex(input: {
     if (entry.available === "mobile" && !input.mobile) return
 
     if (entry.available === "classic-questions" && !input.classicQuestions) return
+
     add(entry, { type: "root", tab: entry.tab, target: entry.target }, "")
   })
   plugins.forEach((item) => {

@@ -59,6 +59,29 @@ export function withOffsets(prompt: Prompt): Prompt {
   })
 }
 
+/** Selection can finish after the user edits the draft. Remove only the query they selected. */
+export function withoutAgentQuery(prompt: Prompt, query?: { start: number; text: string }): Prompt {
+  if (!query) return clonePrompt(prompt)
+  const parts = withOffsets(prompt)
+  const end = query.start + query.text.length
+  const text = parts.map((part) => (isAttachment(part) ? "" : part.content)).join("")
+
+  if (text.slice(query.start, end) !== query.text) return parts
+
+  return withOffsets(
+    parts.map((part) => {
+      if (part.type !== "text" || part.end <= query.start || part.start >= end) return part
+
+      return {
+        ...part,
+        content:
+          part.content.slice(0, Math.max(0, query.start - part.start)) +
+          part.content.slice(Math.max(0, end - part.start)),
+      }
+    }),
+  )
+}
+
 export function collectAttachmentMentions(prompt: Prompt) {
   const result = new Map<string, { start: number; end: number; text: string }[]>()
 

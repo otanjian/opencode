@@ -50,10 +50,21 @@ export type ComposerOption = {
 
 export type ComposerSuggestion = {
   id: string
-  kind: "agent" | "attachment" | "command" | "file" | "reference" | "resource" | "skill" | "session" | "history"
+  kind:
+    | "installed-agent"
+    | "agent"
+    | "attachment"
+    | "command"
+    | "file"
+    | "reference"
+    | "resource"
+    | "skill"
+    | "session"
+    | "history"
   label: string
   title?: string
   trigger?: string
+  section?: string
   description?: string
   path?: string
   keybind?: string[]

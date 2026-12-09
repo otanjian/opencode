@@ -1,0 +1,1 @@
+ALTER TABLE `rsm_agent_install` ADD `manifest` text;

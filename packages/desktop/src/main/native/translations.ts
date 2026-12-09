@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import {
   DESKTOP_NATIVE_ENGLISH,
   DESKTOP_NATIVE_KEYS,
@@ -66,9 +67,9 @@ export function nativePluralCategory(count: number) {
 
 // Same placeholder syntax the renderer's language API resolves, so one catalog serves both hosts.
 export function formatNativeTemplate(template: string, params?: Readonly<Record<string, string | number | boolean>>) {
-  if (!params) return template
+  return template.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (match, key: string) => {
+    if (key === "product") return Brand.name
 
-  return template.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (match, key: string) =>
-    Object.hasOwn(params, key) ? String(params[key]) : match,
-  )
+    return params && Object.hasOwn(params, key) ? String(params[key]) : match
+  })
 }

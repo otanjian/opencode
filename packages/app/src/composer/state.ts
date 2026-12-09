@@ -1,9 +1,9 @@
-import { batch, getOwner, onCleanup, untrack, type Accessor } from "solid-js"
+import { batch, createSignal, getOwner, onCleanup, untrack, type Accessor, type Signal } from "solid-js"
 import { createStore, unwrap, type SetStoreFunction } from "solid-js/store"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerScope } from "@/runtime/server/scope"
 import type { Platform } from "@/runtime/platform/platform"
-import { clonePrompt } from "./prompt-parts"
+import { clonePrompt, promptLength } from "./prompt-parts"
 import { uploads } from "./attachments/uploads"
 import { createQuoteCommentController, type QuoteCommentController } from "./quote-comment-machine"
 import { createComposerQuoteSource } from "./quote-source"
@@ -43,7 +43,7 @@ export type {
 export type PromptScope = { draftID: string } | { dir: string; id?: string }
 
 type InitialPrompt = {
-  prompt?: string
+  prompt?: string | Prompt
   model?: PromptModel
 }
 
@@ -80,10 +80,15 @@ function composerTarget(serverScope: ServerScope, scope: PromptScope) {
 function initialComposerStore(initial?: InitialPrompt): ComposerStore {
   const text = initial?.prompt
 
+  const parts: Prompt = Array.isArray(text)
+    ? clonePrompt(text)
+    : text !== undefined
+      ? [{ type: "text", content: text, start: 0, end: text.length }]
+      : clonePrompt(DEFAULT_PROMPT)
+
   return {
-    prompt:
-      text === undefined ? clonePrompt(DEFAULT_PROMPT) : [{ type: "text", content: text, start: 0, end: text.length }],
-    cursor: text === undefined ? undefined : text.length,
+    prompt: parts,
+    cursor: text === undefined ? undefined : promptLength(parts),
     model: initial?.model ? { ...initial.model } : undefined,
     context: {
       items: [],
@@ -95,6 +100,7 @@ function initialComposerStore(initial?: InitialPrompt): ComposerStore {
 export interface ComposerStateValue {
   readonly store: [Accessor<ComposerStore>, SetStoreFunction<ComposerStore>]
   readonly current: () => Prompt
+  readonly switchingAgent: Signal<boolean>
   readonly cursor: () => ComposerStore["cursor"]
   readonly model: {
     readonly current: () => ComposerStore["model"]
@@ -145,6 +151,7 @@ function createComposerStateValue(store: ComposerStore, setStore: SetStoreFuncti
 
   const value = {
     store: [() => store, setStore] satisfies [Accessor<ComposerStore>, SetStoreFunction<ComposerStore>],
+    switchingAgent: createSignal(false),
     current: () => store.prompt,
     cursor: () => store.cursor,
     model: {

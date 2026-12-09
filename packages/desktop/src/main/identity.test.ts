@@ -5,63 +5,68 @@ test.each([
   {
     channel: "dev",
     packaged: true,
-    appName: "OpenCode Dev",
-    appID: "ai.opencode.desktop.dev",
-    appUserModelID: "ai.opencode.desktop.dev",
+    appName: "RDAI Dev",
+    appID: "cn.com.rsmxm.rongdaai.dev",
+    appUserModelID: "cn.com.rsmxm.rongdaai.dev",
+    scheme: "rongdaai-dev",
   },
   {
     channel: "beta",
     packaged: true,
-    appName: "OpenCode Beta",
-    appID: "ai.opencode.desktop.beta",
-    appUserModelID: "ai.opencode.desktop.beta",
+    appName: "RDAI Beta",
+    appID: "cn.com.rsmxm.rongdaai.beta",
+    appUserModelID: "cn.com.rsmxm.rongdaai.beta",
+    scheme: "rongdaai-beta",
   },
   {
     channel: "prod",
     packaged: true,
-    appName: "OpenCode",
-    appID: "ai.opencode.desktop",
-    appUserModelID: "ai.opencode.desktop",
+    appName: "RDAI",
+    appID: "cn.com.rsmxm.rongdaai",
+    appUserModelID: "cn.com.rsmxm.rongdaai",
+    scheme: "rongdaai",
   },
   {
     channel: "local",
     packaged: false,
-    appName: "OpenCode Dev",
-    appID: "ai.opencode.desktop.dev",
-    appUserModelID: "ai.opencode.desktop.local",
+    appName: "RDAI Dev",
+    appID: "cn.com.rsmxm.rongdaai.dev",
+    appUserModelID: "cn.com.rsmxm.rongdaai.local",
+    scheme: "rongdaai-local",
   },
   {
     channel: "dev",
     packaged: false,
-    appName: "OpenCode Dev",
-    appID: "ai.opencode.desktop.dev",
-    appUserModelID: "ai.opencode.desktop.local",
+    appName: "RDAI Dev",
+    appID: "cn.com.rsmxm.rongdaai.dev",
+    appUserModelID: "cn.com.rsmxm.rongdaai.local",
+    scheme: "rongdaai-dev",
   },
 ] as const)(
   "identity for $channel (packaged=$packaged) isolates unpackaged AUMID from installed channels",
-  ({ channel, packaged, appName, appID, appUserModelID }) => {
-    expect(resolveIdentity(channel, packaged)).toEqual({ appName, appID, appUserModelID })
+  ({ channel, packaged, appName, appID, appUserModelID, scheme }) => {
+    expect(resolveIdentity(channel, packaged)).toEqual({ appName, appID, appUserModelID, scheme })
   },
 )
 
-const installedExe = "C:\\Users\\user\\AppData\\Local\\Programs\\ai.opencode.desktop.dev\\OpenCode Dev.exe"
+const installedExe = "C:\\Users\\user\\AppData\\Local\\Programs\\cn.com.rsmxm.rongdaai.dev\\RDAI Dev.exe"
 
 const devElectron = "D:\\repo\\node_modules\\electron\\dist\\electron.exe"
 
 test.each([
   {
     name: "unpackaged Electron.lnk claiming the installed dev AUMID",
-    shortcut: { appUserModelId: "ai.opencode.desktop.dev", target: devElectron },
+    shortcut: { appUserModelId: "cn.com.rsmxm.rongdaai.dev", target: devElectron },
     expected: true,
   },
   {
     name: "case-insensitive AUMID match",
-    shortcut: { appUserModelId: "AI.OpenCode.Desktop.Dev", target: devElectron },
+    shortcut: { appUserModelId: "CN.COM.RSMXM.RONGDAAI.DEV", target: devElectron },
     expected: true,
   },
   {
     name: "unpackaged Electron.lnk with the isolated local AUMID",
-    shortcut: { appUserModelId: "ai.opencode.desktop.local", target: devElectron },
+    shortcut: { appUserModelId: "cn.com.rsmxm.rongdaai.local", target: devElectron },
     expected: false,
   },
   {
@@ -76,9 +81,9 @@ test.each([
   },
   {
     name: "shortcut targeting the installed executable itself",
-    shortcut: { appUserModelId: "ai.opencode.desktop.dev", target: installedExe.toLowerCase() },
+    shortcut: { appUserModelId: "cn.com.rsmxm.rongdaai.dev", target: installedExe.toLowerCase() },
     expected: false,
   },
 ])("isCollidingDevShortcut returns $expected for $name", ({ shortcut, expected }) => {
-  expect(isCollidingDevShortcut(shortcut, "ai.opencode.desktop.dev", installedExe)).toBe(expected)
+  expect(isCollidingDevShortcut(shortcut, "cn.com.rsmxm.rongdaai.dev", installedExe)).toBe(expected)
 })

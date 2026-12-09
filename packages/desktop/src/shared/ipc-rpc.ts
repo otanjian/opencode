@@ -4,6 +4,7 @@ import { EventRpcs } from "./ipc-rpc/events"
 import { PluginRpcs } from "./ipc-rpc/plugins"
 import { FileRpcs } from "./ipc-rpc/files"
 import { MenuRpcs } from "./ipc-rpc/menu"
+import { RsmRpcs } from "./ipc-rpc/rsm"
 import { StorageRpcs } from "./ipc-rpc/storage"
 import { WindowRpcs } from "./ipc-rpc/window"
 
@@ -17,10 +18,12 @@ export { FileRpcs } from "./ipc-rpc/files"
 
 export { MenuRpcs } from "./ipc-rpc/menu"
 
+export { RsmRpcs } from "./ipc-rpc/rsm"
+
 export { StorageRpcs } from "./ipc-rpc/storage"
 
 export { WindowRpcs } from "./ipc-rpc/window"
 
-export const DesktopRpcs = AppRpcs.merge(StorageRpcs, FileRpcs, WindowRpcs, MenuRpcs, EventRpcs, PluginRpcs)
+export const DesktopRpcs = AppRpcs.merge(StorageRpcs, FileRpcs, WindowRpcs, MenuRpcs, EventRpcs, PluginRpcs, RsmRpcs)
 
 export type DesktopRpcClient = RpcClient.FromGroup<typeof DesktopRpcs, RpcClientError.RpcClientError>

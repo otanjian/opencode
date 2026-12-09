@@ -2,6 +2,7 @@ import { desktopZoomLevels } from "@opencode/app/desktop-menu"
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { PluginInstalled, PluginMenubarItem, PluginPayload, PluginGuis } from "./plugins"
+import { RsmStatus } from "./rsm"
 
 // Deep links are waiting; the window takes them with AppTakeDeepLinks.
 export class DeepLinkReceived extends Schema.TaggedClass<DeepLinkReceived>()("DeepLinkReceived", {}) {}
@@ -86,6 +87,11 @@ export class SidecarChanged extends Schema.TaggedClass<SidecarChanged>()("Sideca
 // The machine woke from sleep; every window checks its server event streams instead of waiting for them to time out.
 export class SystemResumed extends Schema.TaggedClass<SystemResumed>()("SystemResumed", {}) {}
 
+// The enterprise account, its tenant selection or its permission summary changed in the main process.
+export class RsmStatusChanged extends Schema.TaggedClass<RsmStatusChanged>()("RsmStatusChanged", {
+  status: RsmStatus,
+}) {}
+
 export const DesktopEvent = Schema.Union([
   DeepLinkReceived,
   ToastActivated,
@@ -104,6 +110,7 @@ export const DesktopEvent = Schema.Union([
   PluginsChanged,
   PluginGuisChanged,
   PluginMenubarItemsChanged,
+  RsmStatusChanged,
 ])
 
 export type DesktopEvent = Schema.Schema.Type<typeof DesktopEvent>

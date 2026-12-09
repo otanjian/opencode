@@ -1,4 +1,22 @@
-[data-component="logo-mark"] {
-  width: 16px;
-  aspect-ratio: 4/5;
+[data-component="logo"] {
+  display: inline-block;
+  line-height: 0;
+}
+
+[data-component="logo"] [data-slot="logo-image"] {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+[data-component="logo"] [data-slot="logo-image"][data-variant="dark"] {
+  display: none;
+}
+
+[data-color-scheme="dark"] [data-component="logo"] [data-slot="logo-image"][data-variant="light"] {
+  display: none;
+}
+
+[data-color-scheme="dark"] [data-component="logo"] [data-slot="logo-image"][data-variant="dark"] {
+  display: block;
 }

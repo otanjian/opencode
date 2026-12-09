@@ -21,7 +21,7 @@ import {
 import { promptPreview } from "./prompt-preview"
 import { findSession } from "./session"
 
-/** Opens the `opencode://` links the desktop app receives, for as long as the shell lives. */
+/** Opens the `rongdaai://` links the desktop app receives, for as long as the shell lives. */
 export function useDeepLinks() {
   const platform = usePlatform()
   const servers = useServers()
@@ -48,7 +48,7 @@ export function useDeepLinks() {
   const lifecycle = new AbortController()
 
   const dispatch = (event: DeepLinkEvent) => {
-    const next = transitionDeepLinks(machine.state, event)
+    const next = transitionDeepLinks(machine.state, event, platform.deepLinkScheme)
     machine.state = next.state
     next.effects.forEach(run)
   }

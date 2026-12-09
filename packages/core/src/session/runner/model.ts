@@ -1,5 +1,6 @@
 export * as SessionRunnerModel from "./model.js"
 
+import { RsmRuntime } from "../../rsm-runtime.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LanguageModel } from "@opencode/ai/effect"
 import { Model } from "@opencode/schema/model"
@@ -103,6 +104,8 @@ const layer = Layer.effect(
       const agent = (yield* agents.select(session.agent)).info?.model
       const preferred = agent && (yield* find(agent))
       if (preferred) return { info: preferred, variant: agent.variant }
+      if (agent && RsmRuntime.current())
+        return yield* new ModelUnavailableError({ providerID: agent.providerID, modelID: agent.id })
       // The server default follows the latest Session used anywhere, so a Session without a model stays on the model
       // its last step ran on instead of moving to a newer default mid-conversation.
       const ran = yield* store.lastModel(session.id)

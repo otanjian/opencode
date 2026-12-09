@@ -1,4 +1,5 @@
 import type { Platform } from "@opencode/app/desktop"
+import { brandChannel } from "@opencode/util/brand"
 import type { ElectronAPI } from "../api-types"
 import { setPinchZoomEnabled, setZoomLevel, webviewZoom, zoomLevel } from "../window/zoom"
 import { windowFullscreen } from "../window/fullscreen"
@@ -56,6 +57,7 @@ export function createDesktopPlatform(api: ElectronAPI, windowState: DesktopWind
     getKeepServiceRunning: () => api.getKeepServiceRunning(),
     setKeepServiceRunning: (enabled) => api.setKeepServiceRunning(enabled),
     onDeepLinks: createDeepLinks(api),
+    deepLinkScheme: brandChannel(import.meta.env.VITE_OPENCODE_CHANNEL).scheme,
     onDragCancel: (callback) => {
       window.addEventListener(DragCancelEvent, callback)
 
@@ -66,6 +68,7 @@ export function createDesktopPlatform(api: ElectronAPI, windowState: DesktopWind
       return api.checkAppExists(appName)
     },
     plugins: createPluginBridge(),
+    rsm: api.rsm,
   }
 }
 

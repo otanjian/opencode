@@ -7,10 +7,12 @@ import { DesktopRpcs } from "../shared/ipc-rpc"
 import { SystemResumed } from "../shared/ipc-rpc/events"
 import { DragCancelEvent, IpcTransportPort } from "../shared/ipc-transport"
 import { Plugins } from "./plugin"
+import { Rsm } from "./rsm"
 import { DesktopFiles, openExternalURL } from "./files"
 import { appHandlers } from "./ipc-handlers/app"
 import { eventHandlers } from "./ipc-handlers/events"
 import { pluginHandlers } from "./ipc-handlers/plugins"
+import { rsmHandlers } from "./ipc-handlers/rsm"
 import { fileHandlers } from "./ipc-handlers/files"
 import { menuHandlers } from "./ipc-handlers/menu"
 import { storageHandlers } from "./ipc-handlers/storage"
@@ -27,7 +29,7 @@ import { getLastFocusedWindow, getRendererWindows } from "./windows"
 import { isRendererUrl } from "./windows/scheme"
 import { receivesPluginPort } from "./windows/security"
 
-const services = Layer.mergeAll(DesktopFiles.layer, Plugins.layer)
+const services = Layer.mergeAll(DesktopFiles.layer, Plugins.layer, Rsm.layer)
 
 const handlers = Layer.mergeAll(
   appHandlers,
@@ -37,6 +39,7 @@ const handlers = Layer.mergeAll(
   menuHandlers,
   eventHandlers,
   pluginHandlers,
+  rsmHandlers,
 )
 
 export const layer = RpcServer.layer(DesktopRpcs, { disableFatalDefects: true }).pipe(

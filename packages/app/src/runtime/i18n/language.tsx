@@ -15,7 +15,9 @@ import {
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import en from "@/runtime/i18n/en"
+import { brandProductCopy } from "@/runtime/i18n/brand-copy"
 import { dict } from "@opencode/ui/i18n/en"
+import { Brand } from "@opencode/util/brand"
 import {
   createDesktopNativeBundle,
   detectDesktopNativeLocale,
@@ -105,13 +107,13 @@ const StoredLocaleSchema = Schema.Struct({
 
 const INTL = DESKTOP_NATIVE_LOCALE_TAGS
 
-const base: Dictionary = { ...en, ...dict }
+const base: Dictionary = brandProductCopy({ ...en, ...dict })
 
 const dicts = new Map<Locale, Dictionary>([["en", base]])
 
 const merge = (app: Promise<Source>, ui: Promise<Source>) =>
   // SAFETY: a locale module exports a flat string map for the keys of the English dictionaries (`language.test.ts`).
-  Promise.all([app, ui]).then(([a, b]) => ({ ...base, ...a.dict, ...b.dict }) as Dictionary)
+  Promise.all([app, ui]).then(([a, b]) => brandProductCopy({ ...base, ...a.dict, ...b.dict }) as Dictionary)
 
 const loaders: Record<Exclude<Locale, "en">, () => Promise<Dictionary>> = {
   zh: () => merge(import("@/runtime/i18n/zh"), import("@opencode/ui/i18n/zh")),
@@ -331,7 +333,7 @@ export const { use: useLanguage, provider: LanguageProvider } = createSimpleCont
       const template: string | undefined = dictionary()[key]
 
       // A key outside the dictionary translates to nothing, as it did with the package translator.
-      return template === undefined ? template : resolveTemplate(template, params)
+      return template === undefined ? template : resolveTemplate(template, { product: Brand.name, ...params })
     }
 
     const pluralForm = (
@@ -344,7 +346,7 @@ export const { use: useLanguage, provider: LanguageProvider } = createSimpleCont
       const candidate = `${key}.${category}`
       const fallback = `${key}.other`
 
-      return resolveTemplate(current[candidate] ?? current[fallback] ?? fallback, params)
+      return resolveTemplate(current[candidate] ?? current[fallback] ?? fallback, { product: Brand.name, ...params })
     }
 
     const plural = (key: PluralKey, count: number, params?: Record<string, string | number | boolean>) =>

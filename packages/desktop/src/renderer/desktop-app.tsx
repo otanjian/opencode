@@ -114,9 +114,41 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
       }),
     }
 
+    const [enterprise, setEnterprise] = createSignal<ServerConnection.Plugin[]>([])
+
+    const update = (status: Awaited<ReturnType<ElectronAPI["rsm"]["status"]>>) =>
+      setEnterprise(
+        status.phase === "signed-in"
+          ? (status.runtimes ?? []).map((r) => ({
+              type: "plugin",
+              plugin: "rsm",
+              key: r.key,
+              displayName: r.name,
+              managed: false,
+              authenticate: () => false,
+              status: { type: "ready", http: { url: r.url } },
+            }))
+          : [],
+      )
+
+    let received = false
+    onCleanup(
+      props.api.rsm.onChanged((status) => {
+        received = true
+        update(status)
+      }),
+    )
+    void props.api.rsm
+      .status()
+      .then((status) => {
+        if (!received) update(status)
+      })
+      .catch(() => {})
+
     const servers = createMemo((): ServerConnection.Any[] => [
       ...(activeSidecar() ? [sidecarServer] : []),
       ...pluginServers.list(),
+      ...enterprise(),
     ])
 
     return (

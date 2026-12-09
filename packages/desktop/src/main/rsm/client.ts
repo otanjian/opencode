@@ -1,0 +1,649 @@
+import { RsmIntent } from "@opencode/schema/rsm-runtime"
+import { createHash, randomBytes } from "node:crypto"
+import { Option, Schema } from "effect"
+import type { RsmAgentRequest, RsmAgentResult, RsmAccount, RsmFailure, RsmTenant } from "../../shared/ipc-rpc/rsm"
+import { RsmWorkbenchAgent, type RsmWorkbench } from "../../shared/ipc-rpc/rsm"
+
+/**
+ * The rsmagent account contract, as this client consumes it.
+ *
+ * Only the fields below are read; a response that does not carry them is not treated as an empty account or an empty
+ * permission list, because the UI must be able to tell "verified, nothing here" apart from "could not verify".
+ */
+const AccountResponse = Schema.Struct({
+  status: Schema.Literal("success"),
+  user: Schema.Struct({
+    id: Schema.String,
+    username: Schema.String,
+    display_name: Schema.String,
+    is_platform_admin: Schema.optionalKey(Schema.Boolean),
+  }),
+  must_change_password: Schema.optionalKey(Schema.Boolean),
+  tenants: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      code: Schema.String,
+      name: Schema.String,
+    }),
+  ),
+})
+
+const ContextResponse = Schema.Struct({
+  status: Schema.Literal("success"),
+  effective_permissions: Schema.Array(Schema.String),
+  authorization_mode: Schema.optionalKey(Schema.String),
+})
+
+const TokenResponse = Schema.Struct({
+  status: Schema.Literal("success"),
+  token: Schema.String,
+})
+
+const ErrorResponse = Schema.Struct({
+  status: Schema.Literal("error"),
+  code: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+})
+
+const decodeAccount = Schema.decodeUnknownOption(AccountResponse)
+
+const decodeContext = Schema.decodeUnknownOption(ContextResponse)
+
+const decodeToken = Schema.decodeUnknownOption(TokenResponse)
+
+const decodeError = Schema.decodeUnknownOption(ErrorResponse)
+
+const decodeWorkbench = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    tenant_id: Schema.String,
+    agents: Schema.Array(
+      RsmWorkbenchAgent.mapFields((fields) => ({
+        ...fields,
+        // Only the workbench projection carries this flag. The management snapshot is a different response.
+        can_chat: Schema.Boolean,
+      })),
+    ),
+  }),
+)
+
+type WorkbenchDirectory =
+  | Exclude<RsmWorkbench, { status: "ready" }>
+  | Omit<Extract<RsmWorkbench, { status: "ready" }>, "installed">
+
+export async function readWorkbench(origin: string, token: string, tenant: string): Promise<WorkbenchDirectory> {
+  const reply = await requestOrFailure(origin, "/api/agents?view=workbench", { method: "GET", token, tenant })
+
+  if (!reply.ok) return { status: "failed" }
+
+  if (reply.value.status === 401) return { status: "expired" }
+
+  if (reply.value.status === 403) return { status: "forbidden" }
+
+  if (reply.value.status !== 200) return { status: "failed" }
+
+  const data = decode(reply.value, decodeWorkbench)
+
+  if (!data || data.tenant_id !== tenant) return { status: "failed" }
+
+  return { status: "ready", agents: data.agents }
+}
+
+const decodeBootstrap = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    data: Schema.Struct({ protocol_version: Schema.Literal(1), instance_id: Schema.NonEmptyString }),
+  }),
+)
+
+export const RuntimeManifest = Schema.Struct({
+  protocol_version: Schema.Literal(1),
+  instance_id: Schema.NonEmptyString,
+  tenant_id: Schema.NonEmptyString,
+  agent_id: Schema.NonEmptyString,
+  manifest_revision: Schema.NonEmptyString,
+  name: Schema.String,
+  description: Schema.String,
+  instructions: Schema.String,
+  model_preference: Schema.NullOr(
+    Schema.Struct({ provider: Schema.optionalKey(Schema.String), model: Schema.optionalKey(Schema.String) }),
+  ),
+  tools: Schema.Array(
+    Schema.Struct({
+      tool_id: Schema.NonEmptyString,
+      required: Schema.Boolean,
+      execution: Schema.String,
+      compatibility: Schema.String,
+    }),
+  ),
+  skills: Schema.Array(
+    Schema.Struct({
+      resource_id: Schema.NonEmptyString,
+      name: Schema.String,
+      description: Schema.String,
+      digest: Schema.NonEmptyString,
+      entrypoint: Schema.NonEmptyString,
+      required: Schema.Boolean,
+      platform: Schema.String,
+      resources: Schema.Array(
+        Schema.Struct({ relative_path: Schema.NonEmptyString, size: Schema.Int, digest: Schema.NonEmptyString }),
+      ),
+      dependencies: Schema.Array(Schema.String),
+      missing_dependencies: Schema.Array(Schema.String),
+    }),
+  ),
+  requirements: Schema.Struct({
+    tools_enumerated: Schema.Boolean,
+    withheld_skills: Schema.Array(Schema.String),
+    invalid_skills: Schema.Array(Schema.Struct({ resource_id: Schema.String, code: Schema.String })),
+  }),
+  compatibility: Schema.Struct({
+    executable: Schema.Boolean,
+    reason: Schema.String,
+    unsupported: Schema.Array(Schema.String),
+  }),
+})
+
+export type RuntimeManifest = typeof RuntimeManifest.Type
+
+const decodeManifest = Schema.decodeUnknownOption(
+  Schema.Struct({ status: Schema.Literal("success"), data: RuntimeManifest }),
+)
+
+const runtimePlatform = process.platform === "win32" ? "win32" : "posix"
+
+type RuntimeFailure = Exclude<RsmAgentResult, { status: "ready" }>
+
+function runtimeFailure(status: number): RuntimeFailure {
+  switch (status) {
+    case 401:
+      return { status: "expired" }
+    case 403:
+      return { status: "forbidden" }
+    case 404:
+      return { status: "missing" }
+    case 409:
+      return { status: "changed" }
+    case 422:
+      return { status: "incompatible" }
+    case 503:
+      return { status: "unavailable" }
+    default:
+      return { status: "failed" }
+  }
+}
+
+export async function readAgentManifest(
+  input: RsmAgentRequest,
+  token: string,
+  instanceId: string,
+  signal?: AbortSignal,
+): Promise<{ status: "ready"; manifest: RuntimeManifest } | Exclude<RsmAgentResult, { status: "ready" }>> {
+  if (input.id === "." || input.id === "..") return { status: "missing" }
+  const path = `/api/desktop/runtime/agents/${encodeURIComponent(input.id)}/manifest?platform=${runtimePlatform}`
+  const reply = await requestOrFailure(input.origin, path, { method: "GET", tenant: input.tenantId, token }, signal)
+
+  if (!reply.ok) return { status: "failed" }
+  const response = reply.value
+
+  if (response.status !== 200) return runtimeFailure(response.status)
+  const manifest = decode(response, decodeManifest)?.data
+
+  if (!manifest) return { status: "incompatible" }
+
+  if (manifest.agent_id !== input.id || manifest.tenant_id !== input.tenantId || manifest.instance_id !== instanceId)
+    return { status: "changed" }
+
+  return { status: "ready", manifest }
+}
+
+const decodeAuthorization = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    data: Schema.Struct({
+      allowed: Schema.Literal(true),
+      agent_id: Schema.String,
+      manifest_revision: Schema.String,
+      intent: RsmIntent,
+      skills: Schema.Array(Schema.Struct({ resource_id: Schema.String, digest: Schema.String })),
+    }),
+  }),
+)
+
+// Checks whether this launch is allowed. The native executor checks again before the actual model call.
+export async function authorizeAgentLaunch(
+  input: RsmAgentRequest,
+  token: string,
+  manifest: RuntimeManifest,
+  signal?: AbortSignal,
+  intent: RsmIntent = { kind: "model" },
+): Promise<RuntimeFailure | undefined> {
+  const skills = manifest.skills.map((skill) => ({ resource_id: skill.resource_id, digest: skill.digest }))
+
+  const reply = await requestOrFailure(
+    input.origin,
+    "/api/desktop/runtime/authorize",
+    {
+      method: "POST",
+      tenant: input.tenantId,
+      token,
+      body: {
+        agent_id: input.id,
+        manifest_revision: manifest.manifest_revision,
+        skills,
+        intent,
+        platform: runtimePlatform,
+      },
+    },
+    signal,
+  )
+
+  if (!reply.ok) return { status: "failed" }
+
+  if (reply.value.status !== 200) return runtimeFailure(reply.value.status)
+  const decision = decode(reply.value, decodeAuthorization)?.data
+
+  if (!decision || decision.agent_id !== input.id || decision.manifest_revision !== manifest.manifest_revision)
+    return { status: "changed" }
+
+  if (
+    decision.intent.kind !== intent.kind ||
+    (intent.kind === "tool" && (decision.intent.kind !== "tool" || decision.intent.tool_id !== intent.tool_id)) ||
+    (intent.kind === "skill" &&
+      (decision.intent.kind !== "skill" ||
+        decision.intent.digest !== intent.digest ||
+        decision.intent.resource_id !== intent.resource_id))
+  )
+    return { status: "forbidden" }
+  const accepted = new Map(decision.skills.map((skill) => [skill.resource_id, skill.digest]))
+
+  if (accepted.size !== skills.length || skills.some((skill) => accepted.get(skill.resource_id) !== skill.digest))
+    return { status: "changed" }
+}
+
+// Negotiate the instance before consulting a saved activation.
+export async function readRuntimeInstance(
+  origin: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<{ status: "ready"; instanceId: string } | Exclude<RsmAgentResult, { status: "ready" }>> {
+  const reply = await requestOrFailure(origin, "/api/desktop/runtime/bootstrap", { method: "GET", token }, signal)
+
+  if (!reply.ok) return { status: "failed" }
+  const response = reply.value
+
+  if (response.status === 404) return { status: "unavailable" }
+
+  if (response.status !== 200) return runtimeFailure(response.status)
+  const bootstrap = decode(response, decodeBootstrap)
+
+  return bootstrap ? { status: "ready", instanceId: bootstrap.data.instance_id } : { status: "incompatible" }
+}
+
+/** Business and authorization requests share one bound: a stalled server must not wedge the account UI. */
+export const REQUEST_TIMEOUT_MS = 60_000
+
+/** How long the whole system-browser round trip may take before the attempt is abandoned. */
+export const AUTHORIZE_TIMEOUT_MS = 5 * 60 * 1000
+
+export type AccountResult =
+  | { readonly ok: true; readonly account: RsmAccount; readonly tenants: readonly RsmTenant[] }
+  | { readonly ok: false; readonly failure: RsmFailure }
+
+export type ExchangeResult =
+  | { readonly ok: true; readonly token: string }
+  | { readonly ok: false; readonly failure: RsmFailure }
+
+export type PermissionResult =
+  | { readonly ok: true; readonly permissions: readonly string[]; readonly authorizationMode: string | null }
+  | { readonly ok: false; readonly failure: RsmFailure }
+
+type Reply = { readonly status: number; readonly body: string }
+
+function failure(code: RsmFailure["code"], message?: string): RsmFailure {
+  return { code, message }
+}
+
+/** RFC 7636 S256: base64url(sha256(verifier)) without padding. */
+export function s256Challenge(verifier: string) {
+  return createHash("sha256").update(verifier, "ascii").digest("base64url")
+}
+
+export function createPKCE() {
+  const verifier = randomBytes(32).toString("base64url")
+
+  return { verifier, challenge: s256Challenge(verifier) }
+}
+
+export function createState() {
+  return randomBytes(24).toString("base64url")
+}
+
+/** The system-browser authorization page for one attempt. */
+export function authorizeURL(input: {
+  readonly origin: string
+  readonly clientId: string
+  readonly redirectUri: string
+  readonly state: string
+  readonly challenge: string
+}) {
+  const parameters = new URLSearchParams({
+    client_id: input.clientId,
+    redirect_uri: input.redirectUri,
+    code_challenge: input.challenge,
+    code_challenge_method: "S256",
+    state: input.state,
+  })
+
+  return `${input.origin}/auth/desktop/authorize?${parameters.toString()}`
+}
+
+type RequestOptions = { method: "GET" | "POST"; token?: string; tenant?: string; body?: unknown; signal?: AbortSignal }
+
+async function request(origin: string, path: string, init: RequestOptions): Promise<Reply> {
+  const res = await requestResponse(origin, path, init)
+
+  return { status: res.status, body: await res.text() }
+}
+
+export async function readAgentAvatar(origin: string, token: string, tenant: string, id: string) {
+  if (id === "." || id === "..") return null
+
+  const response = await requestResponse(
+    origin,
+    `/api/agents/${encodeURIComponent(id)}/avatar`,
+    {
+      method: "GET",
+      token,
+      tenant,
+    },
+    "image/*",
+  )
+
+  const mime = response.headers.get("content-type")?.split(";")[0]
+
+  if (!response.ok || !mime || !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime)) return null
+
+  return `data:${mime};base64,${Buffer.from(await response.arrayBuffer()).toString("base64")}`
+}
+
+async function requestResponse(origin: string, path: string, init: RequestOptions, accept = "application/json") {
+  const headers = new Headers({ Accept: accept })
+
+  if (init.body !== undefined) headers.set("Content-Type", "application/json")
+
+  if (init.token) headers.set("Authorization", `Bearer ${init.token}`)
+
+  if (init.tenant) headers.set("X-Tenant-ID", init.tenant)
+
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+
+  return fetch(`${origin}${path}`, {
+    method: init.method,
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+    // A credentialed redirect is refused outright: the Bearer must never be replayed to a host the answer chooses.
+    redirect: "error",
+  })
+}
+
+function parseError(reply: Reply) {
+  const error = decode(reply, decodeError)
+
+  return error?.status === "error" ? error : undefined
+}
+
+// The decoder validates untrusted JSON here, at the boundary; `unknown` is what a parsed body is before that.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- the decoder is the schema applied to untrusted JSON
+function decode<A>(reply: Reply, decoder: (value: unknown) => Option.Option<A>): A | undefined {
+  try {
+    const parsed = decoder(JSON.parse(reply.body))
+
+    return Option.isSome(parsed) ? parsed.value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Exchange the one-time code for this attempt's own native session. */
+export async function exchangeCode(input: {
+  readonly origin: string
+  readonly code: string
+  readonly verifier: string
+  readonly redirectUri: string
+  readonly clientId: string
+  readonly signal?: AbortSignal
+}): Promise<ExchangeResult> {
+  let reply: Reply
+
+  try {
+    reply = await request(input.origin, "/auth/desktop/token", {
+      method: "POST",
+      signal: input.signal,
+      body: {
+        code: input.code,
+        code_verifier: input.verifier,
+        client_id: input.clientId,
+        redirect_uri: input.redirectUri,
+      },
+    })
+  } catch {
+    return { ok: false, failure: failure("authorization-failed") }
+  }
+
+  if (reply.status !== 200) {
+    const error = parseError(reply)
+
+    if (reply.status === 400 && error?.code === "invalid_client")
+      return { ok: false, failure: failure("client-unregistered", error.message) }
+
+    if (reply.status === 403 && error?.code === "password_change_required")
+      return { ok: false, failure: failure("password-change-required", error.message) }
+
+    return { ok: false, failure: failure("authorization-failed", error?.message) }
+  }
+
+  const token = decode(reply, decodeToken)
+
+  if (token?.status !== "success" || !token.token) return { ok: false, failure: failure("authorization-failed") }
+
+  return { ok: true, token: token.token }
+}
+
+/** The account behind the token, with the tenant list this response considers effective. */
+export async function readAccount(input: {
+  readonly origin: string
+  readonly token: string
+  readonly signal?: AbortSignal
+}): Promise<AccountResult> {
+  const reply = await requestOrFailure(input.origin, "/auth/me", { method: "GET", token: input.token }, input.signal)
+
+  if (!reply.ok) return reply
+
+  if (reply.value.status === 401) return { ok: false, failure: failure("session-expired") }
+
+  if (reply.value.status === 403) {
+    const error = parseError(reply.value)
+
+    if (error?.code === "password_change_required")
+      return { ok: false, failure: failure("password-change-required", error.message) }
+
+    return { ok: false, failure: failure("account-disabled", error?.message) }
+  }
+
+  if (reply.value.status !== 200) return { ok: false, failure: failure("unverified") }
+
+  const account = decode(reply.value, decodeAccount)
+
+  if (!account || !account.user.id) return { ok: false, failure: failure("unverified") }
+
+  const username = account.user.username || account.user.display_name
+
+  return {
+    ok: true,
+    account: {
+      userId: account.user.id,
+      username,
+      displayName: account.user.display_name || username,
+      isPlatformAdmin: !!account.user.is_platform_admin,
+      mustChangePassword: !!account.must_change_password,
+    },
+    tenants: account.tenants.map((tenant) => ({ id: tenant.id, code: tenant.code, name: tenant.name })),
+  }
+}
+
+/** The selected tenant's role permission summary, read with the current native session. */
+export async function readPermissions(input: {
+  readonly origin: string
+  readonly token: string
+  readonly tenantId: string
+  readonly signal?: AbortSignal
+}): Promise<PermissionResult> {
+  const reply = await requestOrFailure(
+    input.origin,
+    "/auth/context",
+    { method: "GET", token: input.token, tenant: input.tenantId },
+    input.signal,
+  )
+
+  if (!reply.ok) return reply
+
+  if (reply.value.status === 401) return { ok: false, failure: failure("session-expired") }
+
+  // Losing the membership between the account read and this request is a tenant answer, not a session one.
+  if (reply.value.status === 403) {
+    const error = parseError(reply.value)
+
+    // A session that became restricted cannot read any tenant; that is not a lost membership.
+    if (error?.code === "password_change_required")
+      return { ok: false, failure: failure("password-change-required", error.message) }
+
+    return { ok: false, failure: failure("membership-revoked", error?.message) }
+  }
+
+  if (reply.value.status !== 200) return { ok: false, failure: failure("unverified") }
+
+  const context = decode(reply.value, decodeContext)
+
+  if (!context) return { ok: false, failure: failure("unverified") }
+
+  return {
+    ok: true,
+    permissions: context.effective_permissions,
+    authorizationMode: context.authorization_mode ?? null,
+  }
+}
+
+/** Revoke the native session on the server that issued it. Only a confirmed answer counts as revoked. */
+export async function revokeSession(input: {
+  readonly origin: string
+  readonly token: string
+  readonly signal?: AbortSignal
+}) {
+  try {
+    const reply = await request(input.origin, "/auth/logout", {
+      method: "POST",
+      token: input.token,
+      signal: input.signal,
+    })
+
+    if (reply.status === 200 || reply.status === 401) return true
+
+    // A session the server no longer accepts has nothing left to revoke; that is a refused credential, not a
+    // refused logout, and this client never sends an Origin that could cause a real `cross_origin` refusal.
+    return reply.status === 403 && parseError(reply)?.code === "cross_origin"
+  } catch {
+    return false
+  }
+}
+
+async function requestOrFailure(
+  origin: string,
+  path: string,
+  init: { method: "GET" | "POST"; token?: string; tenant?: string; body?: unknown },
+  signal?: AbortSignal,
+): Promise<{ readonly ok: true; readonly value: Reply } | { readonly ok: false; readonly failure: RsmFailure }> {
+  try {
+    return { ok: true, value: await request(origin, path, { ...init, signal }) }
+  } catch {
+    return { ok: false, failure: failure("unverified") }
+  }
+}
+
+const PackageFile = Schema.Struct({
+  relative_path: Schema.NonEmptyString,
+  digest: Schema.NonEmptyString,
+  size: Schema.Int,
+})
+
+const PackageData = Schema.Struct({
+  agent_id: Schema.String,
+  manifest_revision: Schema.String,
+  resource_id: Schema.String,
+  digest: Schema.String,
+  platform: Schema.String,
+  resources: Schema.Array(PackageFile),
+  entries: Schema.Array(Schema.Struct({ ...PackageFile.fields, body_base64: Schema.String })),
+})
+
+export type SkillPackage = typeof PackageData.Type
+
+const decodePackage = Schema.decodeUnknownOption(
+  Schema.Struct({ status: Schema.Literal("success"), data: PackageData }),
+)
+
+export async function readSkillPackage(
+  input: RsmAgentRequest,
+  token: string,
+  manifest: RuntimeManifest,
+  skill: RuntimeManifest["skills"][number],
+  signal: AbortSignal,
+) {
+  const response = await requestResponse(input.origin, "/api/desktop/runtime/skills/package", {
+    method: "POST",
+    token,
+    tenant: input.tenantId,
+    signal,
+    body: {
+      agent_id: input.id,
+      manifest_revision: manifest.manifest_revision,
+      resource_id: skill.resource_id,
+      digest: skill.digest,
+      platform: runtimePlatform,
+    },
+  })
+
+  if (!response.ok || !response.body) throw new Error("Enterprise skill package unavailable")
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const reader = response.body.getReader()
+
+  for (;;) {
+    const next = await reader.read()
+
+    if (next.done) break
+    size += next.value.byteLength
+
+    if (size > 32 * 1024 * 1024) {
+      await reader.cancel()
+      throw new Error("Enterprise skill package exceeds transfer limit")
+    }
+
+    chunks.push(next.value)
+  }
+
+  const data = decode({ status: 200, body: Buffer.concat(chunks).toString("utf8") }, decodePackage)?.data
+
+  if (
+    !data ||
+    data.agent_id !== input.id ||
+    data.manifest_revision !== manifest.manifest_revision ||
+    data.resource_id !== skill.resource_id ||
+    data.digest !== skill.digest ||
+    data.platform !== runtimePlatform
+  )
+    throw new Error("Enterprise skill package does not match its manifest")
+
+  return data
+}

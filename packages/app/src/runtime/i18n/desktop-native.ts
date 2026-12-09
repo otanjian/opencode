@@ -1,4 +1,6 @@
 import { flow, Option, Schema } from "effect"
+import { Brand } from "@opencode/util/brand"
+import { brandProductValue } from "./brand-copy"
 
 export const DESKTOP_NATIVE_LOCALES = [
   "en",
@@ -233,18 +235,19 @@ const normalizeScript = (script?: string) => (script === "Aran" ? "Arab" : scrip
 
 export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.microphoneUsage":
-    "OpenCode uses your microphone for voice calls and lets websites you allow in the browser pane use it.",
-  "desktop.cameraUsage": "OpenCode lets websites you allow in the browser pane use your camera.",
+    "{{product}} uses your microphone for voice calls and lets websites you allow in the browser pane use it.",
+  "desktop.cameraUsage": "{{product}} lets websites you allow in the browser pane use your camera.",
   "desktop.documentsFolderUsage":
-    "OpenCode uses files in your Documents folder for projects you open and commands you run there.",
-  "desktop.desktopFolderUsage": "OpenCode uses files on your Desktop for projects you open and commands you run there.",
+    "{{product}} uses files in your Documents folder for projects you open and commands you run there.",
+  "desktop.desktopFolderUsage":
+    "{{product}} uses files on your Desktop for projects you open and commands you run there.",
   "desktop.downloadsFolderUsage":
-    "OpenCode uses files in your Downloads folder for projects you open and commands you run there.",
+    "{{product}} uses files in your Downloads folder for projects you open and commands you run there.",
   "desktop.networkVolumesUsage":
-    "OpenCode uses files on network volumes for projects you open and commands you run there.",
+    "{{product}} uses files on network volumes for projects you open and commands you run there.",
   "desktop.removableVolumesUsage":
-    "OpenCode uses files on removable volumes for projects you open and commands you run there.",
-  "desktop.menu.app": "OpenCode",
+    "{{product}} uses files on removable volumes for projects you open and commands you run there.",
+  "desktop.menu.app": "{{product}}",
   "desktop.menu.file": "File",
   "desktop.menu.edit": "Edit",
   "desktop.menu.view": "View",
@@ -288,7 +291,7 @@ export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.menu.supportForum": "Support Forum",
   "desktop.menu.shareFeedback": "Share Feedback",
   "desktop.menu.reportBug": "Report a Bug",
-  "desktop.menu.ariaLabel": "OpenCode menu",
+  "desktop.menu.ariaLabel": "{{product}} menu",
 
   "desktop.cli.installed.title": "CLI Installed",
   "desktop.cli.installed.message": "CLI installed to {{path}}\n\nRestart your terminal to use the 'opencode' command.",
@@ -299,9 +302,9 @@ export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.recovery.action.exportLogs": "Export Logs",
   "desktop.recovery.action.keepWaiting": "Keep Waiting",
   "desktop.recovery.action.quit": "Quit",
-  "desktop.recovery.loadFailed": "OpenCode failed to load",
-  "desktop.recovery.terminated": "OpenCode window terminated unexpectedly",
-  "desktop.recovery.unresponsive": "OpenCode is not responding",
+  "desktop.recovery.loadFailed": "{{product}} failed to load",
+  "desktop.recovery.terminated": "{{product}} window terminated unexpectedly",
+  "desktop.recovery.unresponsive": "{{product}} is not responding",
   "desktop.recovery.unresponsive.detail": "You can relaunch the app, open the logs, or keep waiting.",
   "desktop.recovery.loadFailed.detail": "Window: {{window}}\nURL: {{url}}\nError: {{code}} {{description}}",
   "desktop.recovery.terminated.detail": "Window: {{window}}\nReason: {{reason}}\nCode: {{code}}",
@@ -319,11 +322,15 @@ export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.contextMenu.spellcheck": "Spellcheck",
   "desktop.contextMenu.spellcheckLanguages": "Spellcheck Languages",
 
-  "desktop.backgroundNotice.message": "OpenCode keeps running in the background",
+  "desktop.backgroundNotice.message": "{{product}} keeps running in the background",
   "desktop.backgroundNotice.detail":
     "Your sessions, terminals and MCP servers keep going after you quit. You can change this anytime in Settings > General.",
   "desktop.backgroundNotice.quit": "Quit",
   "desktop.backgroundNotice.openSettings": "Open Settings",
+
+  "desktop.rsm.callback.complete": "Signed in. You can close this tab and return to {{product}}.",
+  "desktop.rsm.callback.cancelled": "Authorization was not completed. You can close this tab.",
+  "desktop.rsm.callback.mismatch": "This request did not match the sign-in attempt that is waiting. Nothing was authorized.",
 } as const
 
 export type DesktopNativeKey = keyof typeof DESKTOP_NATIVE_ENGLISH
@@ -344,7 +351,9 @@ export function createDesktopNativeBundle(
   return {
     locale,
     // SAFETY: the entries map every DesktopNativeKey to a string, which is exactly DesktopNativeMessages.
-    messages: Object.fromEntries(DESKTOP_NATIVE_KEYS.map((key) => [key, translate(key)])) as DesktopNativeMessages,
+    messages: Object.fromEntries(
+      DESKTOP_NATIVE_KEYS.map((key) => [key, brandProductValue(key, translate(key))]),
+    ) as DesktopNativeMessages,
   }
 }
 
@@ -363,10 +372,8 @@ const decodeDesktopNativeBundle = Schema.decodeUnknownOption(DesktopNativeBundle
 export const parseDesktopNativeBundle = flow(decodeDesktopNativeBundle, Option.getOrUndefined)
 
 export function formatDesktopNativeMessage(message: string, params?: Record<string, string | number>) {
-  if (!params) return message
-
   return message.replace(/\{\{([^{}]+)\}\}/g, (match, key: string) => {
-    const value = params[key]
+    const value = key === "product" ? Brand.name : params?.[key]
 
     return value === undefined ? match : String(value)
   })

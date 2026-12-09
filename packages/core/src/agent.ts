@@ -3,6 +3,7 @@ export * as Agent from "./agent.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Array, Context, Effect, Layer, Types } from "effect"
 import { Agent } from "@opencode/schema/agent"
+import { RsmRuntime } from "./rsm-runtime.js"
 import { Bus } from "./bus.js"
 import { State } from "./state.js"
 
@@ -90,23 +91,31 @@ const layer = Layer.effect(
       notify: State.changes(list, () => bus.publish(Agent.Event.Updated, {}).pipe(Effect.asVoid)),
     })
 
+    const data = () => {
+      const local = state.get()
+      const bound = RsmRuntime.current()?.agent
+      if (!bound) return local
+      const agents = new Map([...local.agents].filter(([, agent]) => agent.hidden))
+      agents.set(bound.id, bound as Types.DeepMutable<Info>)
+      return { agents, default: bound.id }
+    }
     return Service.of({
       transform: state.transform,
       reload: state.reload,
       get: Effect.fn("Agent.get")(function* (id) {
-        return state.get().agents.get(id)
+        return data().agents.get(id)
       }),
       resolve: Effect.fnUntraced(function* (id) {
-        if (id !== undefined) return state.get().agents.get(ID.make(id))
-        return selectedDefault(state.get())
+        if (id !== undefined) return data().agents.get(ID.make(id))
+        return selectedDefault(data())
       }),
       select: Effect.fn("Agent.select")(function* (id) {
-        if (id !== undefined) return { id, info: state.get().agents.get(id) }
-        const info = selectedDefault(state.get())
+        if (id !== undefined) return { id, info: data().agents.get(id) }
+        const info = selectedDefault(data())
         return { id: info?.id ?? defaultID, info }
       }),
       list: Effect.fn("Agent.list")(function* () {
-        return list(state.get())
+        return list(data())
       }),
     })
   }),

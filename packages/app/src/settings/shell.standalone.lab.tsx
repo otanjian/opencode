@@ -1,6 +1,8 @@
 import type { UsageLimitsInfo } from "@opencode/client/promise"
 import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
 import { DialogLabRuntime, LAB_LOCKED_SERVER, LAB_SERVER } from "@/lab/dialog-runtime"
+import type { Platform } from "@/runtime/platform/platform"
+import type { RsmStatus } from "@/runtime/platform/rsm"
 import { ServerConnection } from "@/runtime/server/registry"
 import { SettingsScreen } from "@/settings/shell"
 import { SettingsSurfaceProvider, type SettingsRootTab } from "@/settings/surface"
@@ -35,6 +37,7 @@ function SettingsLab(props: {
   subtab?: string
   locked?: boolean
   usage?: UsageLimitsInfo
+  platform?: Platform
 }) {
   const history = createMemoryHistory()
 
@@ -47,6 +50,7 @@ function SettingsLab(props: {
 
   return (
     <DialogLabRuntime
+      platform={props.platform}
       servers={props.locked ? [LAB_SERVER, LAB_LOCKED_SERVER] : undefined}
       integrations={props.usage ? [goIntegration] : undefined}
       usageLimits={props.usage}
@@ -105,4 +109,115 @@ export const ProvidersGoLimited = {
 /** A Go connection whose workspace reports no allowance leaves the row unchanged. */
 export const ProvidersGoNoAllowance = {
   render: () => <SettingsLab tab="providers" usage={{ ...goUsage([35, 62, 41]), go: undefined }} />,
+}
+
+const tenantA = { id: "tenant-a", code: "a", name: "Rongda" }
+
+const tenantB = { id: "tenant-b", code: "b", name: "Rongda Beta" }
+
+const memberAccount = {
+  userId: "user-1",
+  username: "member",
+  displayName: "Member One",
+  isPlatformAdmin: false,
+  mustChangePassword: false,
+}
+
+/** The enterprise account as a lab Platform, so the account page renders without the desktop main process. */
+function accountPlatform(status: RsmStatus): Platform {
+  const respond = async () => status
+
+  return {
+    platform: "web",
+    openExternal: () => undefined,
+    restart: async () => undefined,
+    notify: async () => undefined,
+    rsm: {
+      agentAction: async () => ({ status: "runtime-missing" }),
+      listWorkbench: async () => ({ status: "ready", agents: [], installed: [] }),
+      agentAvatar: async () => null,
+      status: respond,
+      setServer: respond,
+      login: respond,
+      cancelLogin: respond,
+      selectTenant: respond,
+      revalidate: respond,
+      logout: respond,
+      onChanged: () => () => undefined,
+    },
+  }
+}
+
+const accountStatus = (overrides: Partial<RsmStatus>): RsmStatus => ({
+  enabled: true,
+  origin: "https://rd.rsmxm.example",
+  phase: "signed-in",
+  account: memberAccount,
+  tenants: [tenantA],
+  tenantId: tenantA.id,
+  permission: { status: "verified", tenantId: tenantA.id, permissions: ["project.read"], authorizationMode: "roles" },
+  failure: null,
+  remoteLogoutUnconfirmed: false,
+  ...overrides,
+})
+
+/** Nothing verified yet: the entry offers the system-browser sign-in. */
+export const EnterpriseAccountSignedOut = {
+  render: () => (
+    <SettingsLab
+      tab="account"
+      platform={accountPlatform(accountStatus({ phase: "signed-out", account: null, tenants: [], tenantId: null, permission: null }))}
+    />
+  ),
+}
+
+/** A member of two tenants, with two role permission items in the selected one. */
+export const EnterpriseAccountMember = {
+  render: () => (
+    <SettingsLab
+      tab="account"
+      platform={accountPlatform(
+        accountStatus({
+          tenants: [tenantA, tenantB],
+          permission: {
+            status: "verified",
+            tenantId: tenantA.id,
+            permissions: ["project.read", "session.write"],
+            authorizationMode: "roles",
+          },
+        }),
+      )}
+    />
+  ),
+}
+
+/** A platform administrator whose tenant returns 0 role permission items. */
+export const EnterpriseAccountAdmin = {
+  render: () => (
+    <SettingsLab
+      tab="account"
+      platform={accountPlatform(
+        accountStatus({
+          account: { ...memberAccount, username: "admin", displayName: "Admin One", isPlatformAdmin: true },
+          permission: { status: "verified", tenantId: tenantA.id, permissions: [], authorizationMode: "all" },
+        }),
+      )}
+    />
+  ),
+}
+
+/** A password change blocks the tenant permission read. */
+export const EnterpriseAccountRestricted = {
+  render: () => (
+    <SettingsLab
+      tab="account"
+      platform={accountPlatform(
+        accountStatus({
+          account: { ...memberAccount, mustChangePassword: true },
+          tenantId: null,
+          permission: { status: "unavailable", reason: "password-change" },
+        }),
+      )}
+    />
+  ),
 }

@@ -5,6 +5,7 @@ import { Tool } from "@opencode/schema/tool"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import { Effect, JsonPointer, JsonSchema, Result, Schema, SchemaAST, SchemaIssue, SchemaRepresentation } from "effect"
 import { $ZodType, toJSONSchema } from "zod/v4/core"
+import { RsmRuntime } from "../rsm-runtime.js"
 import { Permission } from "../permission.js"
 
 const formatEffectIssues = SchemaIssue.makeFormatterStandardSchemaV1()
@@ -88,6 +89,11 @@ export const settle = (tool: Tool.Info<any, any>, result: Tool.Result, codemode 
 
 export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool.Context) =>
   Effect.gen(function* () {
+    if (RsmRuntime.current())
+      yield* Effect.tryPromise({
+        try: () => RsmRuntime.requireTool(context.agent, effectiveName(tool), input),
+        catch: settleError,
+      })
     const decoded = yield* decode(tool, input, context.codemode === true)
     // Tool implementations declare `Tool.Error` but plugins can fail with anything at
     // runtime. A foreign typed failure would slip past every `catchTag("Tool.Error")`

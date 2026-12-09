@@ -12,17 +12,17 @@ type Entry<Tab> = {
   description?: Label
   section?: Label
   subtab?: "mcps" | "plugins" | "skills" | "lsps"
-  available?: "desktop" | "linux" | "browser" | "mobile" | "classic-questions"
+  available?: "desktop" | "linux" | "browser" | "mobile" | "enterprise" | "classic-questions"
 }
 
 export const clientSettings: Entry<SettingsRootTab>[] = [
-  { tab: "general", label: "settings.tab.preferences" },
   {
-    tab: "general",
-    label: "settings.helpFeedback",
-    target: "settings-help-feedback",
-    keywords: "support report issue",
+    tab: "account",
+    label: "settings.tab.account",
+    keywords: "enterprise organization tenant sign in sign out permissions 企业 组织 租户 登录 退出 权限",
+    available: "enterprise",
   },
+  { tab: "general", label: "settings.tab.preferences" },
   { tab: "appearance", label: "settings.general.section.appearance" },
   { tab: "notifications", label: "settings.tab.notifications" },
   { tab: "shortcuts", label: "settings.shortcuts.title", keywords: "keybind keyboard hotkey" },

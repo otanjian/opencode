@@ -100,4 +100,18 @@ export const api: ElectronAPI = {
   setKeepServiceRunning: (enabled) => invoke("AppSetKeepServiceRunning", { enabled }),
   recordFatalRendererError: (error) => invoke("AppRecordFatalRendererError", { error }),
   setNativeTranslations: (bundle) => invoke("AppSetNativeTranslations", { value: bundle }),
+
+  rsm: {
+    agentAction: (request) => invoke("RsmAgentAction", request),
+    listWorkbench: () => invoke("RsmListWorkbench"),
+    agentAvatar: (id) => invoke("RsmGetAgentAvatar", { id }),
+    status: () => invoke("RsmGetStatus"),
+    setServer: (origin) => invoke("RsmSetServer", { origin }),
+    login: () => invoke("RsmLogin"),
+    cancelLogin: () => invoke("RsmCancelLogin"),
+    selectTenant: (tenantId) => invoke("RsmSelectTenant", { tenantId }),
+    revalidate: () => invoke("RsmRevalidate"),
+    logout: () => invoke("RsmLogout"),
+    onChanged: (callback) => listen("RsmStatusChanged", (event) => callback(event.status)),
+  },
 }

@@ -2,6 +2,7 @@
 
 import { createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
+import { Brand } from "@opencode/util/brand"
 import { createSimpleContext } from "../context/helper"
 import oc2ThemeJson from "./themes/oc-2.json"
 import { resolveThemeVariant, themeToCss } from "./resolve"
@@ -76,7 +77,7 @@ function knownThemes() {
 
 const names = new Map(
   Object.entries({
-    "oc-2": "OpenCode",
+    "oc-2": Brand.name,
     alabaster: "Alabaster",
     amoled: "AMOLED",
     aura: "Aura",

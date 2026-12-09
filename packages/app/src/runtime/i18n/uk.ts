@@ -748,7 +748,6 @@ export const dict = {
   "settings.tab.about": "Про OpenCode",
   "settings.about.version": "Версія {{version}}",
   "settings.about.devVersion": "Розробка",
-  "settings.about.license": "Поширюється за ліцензією MIT",
   "settings.about.otherContributor.one": "{{count}} інший",
   "settings.about.otherContributor.other": "{{count}} іншого",
   "settings.about.firstPublished": "Уперше видано в Міссурі, США",

@@ -3,6 +3,7 @@ import { useDialog } from "@opencode/ui/context/dialog"
 import type { ReferenceInfo, SessionInfo } from "@opencode/client/promise"
 import type { Links, MountedSession } from "@opencode/plugin/gui"
 import { createComponent, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { useLocation } from "@solidjs/router"
 import { Predicate } from "effect"
 import type { ComposerSuggestion } from "./types"
 import { createComposerEditor, type ComposerEditorModel } from "./editor/interaction"
@@ -27,7 +28,7 @@ import { createKnownServerSessions, createServerSessionEntries } from "@/shell/c
 import { rankSessionTitle } from "./session-match"
 import { useTabs } from "@/shell/tabs/tabs"
 import type { ComposerAdapter, ComposerControls, ComposerQueue } from "./adapter"
-import { attachmentMentionLabels, isAttachment } from "./prompt-parts"
+import { attachmentMentionLabels, isAttachment, withoutAgentQuery } from "./prompt-parts"
 import { isCommentItem, type AttachmentMentionPart } from "./state"
 import type { ComposerAttachment } from "./types"
 import type { PromptHistoryComment } from "./history/entry"
@@ -36,6 +37,10 @@ import { createComposerSubmit } from "./submit"
 import { composerSubmitView } from "./machine"
 import { isComposerPopoverOpen } from "./suggestions/machine"
 import { useAttachmentDestination } from "./attachments/destination"
+import { installedAgentDraft } from "@/agents-tools/draft"
+import { agentActionError } from "@/agents-tools/machine"
+import { createRsmAccount } from "@/runtime/rsm/account"
+import type { RsmAgentRequest } from "@/runtime/platform/rsm"
 import { parseClientSlashCommand } from "./client-slash-command"
 
 const NO_ATTACHMENTS: ComposerAttachment[] = []
@@ -85,8 +90,12 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   const data = useData()
   const server = useServer()
 
+  const location = useLocation()
+  const [switchingAgent, setSwitchingAgent] = adapter.state.switchingAgent
+
   const available = () =>
-    server.conn.type !== "plugin" || !server.conn.managed || server.ctx.sdk.connection.status() === "connected"
+    !switchingAgent() &&
+    (server.conn.type !== "plugin" || !server.conn.managed || server.ctx.sdk.connection.status() === "connected")
 
   const files = useFile()
   const links = usePluginHost().links
@@ -367,7 +376,101 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       })),
   ])
 
+  const account = createRsmAccount()
+
+  const currentEndpoint = () => account.status()?.runtimes?.find((item) => item.key === server.key)
+
+  const installedAgents = createMemo(() => {
+    const status = account.status()
+
+    if (!status?.account || !status.tenantId || status.permission?.status !== "verified") return []
+    const scope = { origin: status.origin, userId: status.account.userId, tenantId: status.tenantId }
+
+    return (status.installed ?? []).map((agent) => ({
+      request: { ...scope, id: agent.id, action: "launch" as const },
+      id: JSON.stringify([scope.origin, scope.tenantId, scope.userId, agent.id]),
+      name: agent.name,
+    }))
+  })
+
+  async function selectInstalledAgent(request: RsmAgentRequest, trigger?: { start: number; text: string }) {
+    if (!platform.rsm || switchingAgent()) return
+    // Registering the service can remount the editor while the same chat is still open.
+    const source = location.pathname + location.search
+    const stillOpen = () => location.pathname + location.search === source
+    setSwitchingAgent(true)
+
+    try {
+      const result = await platform.rsm.agentAction(request)
+
+      if (!stillOpen()) return
+
+      if (result.status !== "ready") {
+        showToast({ variant: "error", title: language.t(agentActionError[result.status]) })
+
+        return
+      }
+
+      const draft = await installedAgentDraft(
+        platform.rsm,
+        {
+          origin: request.origin,
+          userId: request.userId,
+          tenantId: request.tenantId,
+          id: request.id,
+          localId: result.localId,
+        },
+        result.server,
+      )
+
+      if (!stillOpen()) return
+
+      if (!draft) {
+        showToast({ variant: "error", title: language.t(agentActionError.forbidden) })
+
+        return
+      }
+
+      const parts = withoutAgentQuery(prompt.current(), trigger)
+
+      if (adapter.kind === "new-session" && adapter.draftID) {
+        prompt.set(parts, trigger?.start)
+        tabs.updateDraft(adapter.draftID, { ...draft, worktree: undefined, branch: undefined, mcp: undefined })
+
+        return
+      }
+
+      if (
+        adapter.kind === "active-session" &&
+        server.key === draft.server &&
+        adapter.controls().agents.current === result.localId
+      ) {
+        prompt.set(parts, trigger?.start)
+
+        return
+      }
+
+      await tabs.newDraft(draft, parts)
+    } catch {
+      if (stillOpen()) showToast({ variant: "error", title: language.t(agentActionError.failed) })
+    } finally {
+      setSwitchingAgent(false)
+    }
+  }
+
   const commands = createMemo<ComposerSuggestion[]>(() => [
+    ...installedAgents().map((agent) => ({
+      id: agent.id,
+      kind: "installed-agent" as const,
+      label: "/" + agent.name,
+      trigger: agent.name,
+      title: agent.name,
+      section: language.t("agentsTools.chat.installed"),
+      description:
+        adapter.kind === "active-session" && currentEndpoint()?.agentId !== agent.request.id
+          ? language.t("agentsTools.chat.new") + " · " + agent.request.id
+          : agent.request.id,
+    })),
     ...slashCommands().map((item) => ({
       id: item.id,
       kind: "command" as const,
@@ -554,7 +657,13 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
 
       if (adapter.kind === "active-session") adapter.setEditor(editor)
     },
-    onSuggestionSelect(item) {
+    onSuggestionSelect(item, trigger) {
+      if (item.kind === "installed-agent") {
+        const agent = installedAgents().find((agent) => agent.id === item.id)
+
+        return () => agent && void selectInstalledAgent(agent.request, trigger)
+      }
+
       if (item.kind === "session" && item.mention?.type === "session") {
         const session = searchedSessions.get(item.mention.id)
 
@@ -602,7 +711,11 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
 
         return agents.visible && agents.options.length > 0
           ? {
-              options: () => adapter.controls().agents.options.map((name) => ({ id: name, label: name })),
+              options: () =>
+                adapter.controls().agents.options.map((name) => ({
+                  id: name,
+                  label: name.startsWith("rsm-") ? (currentEndpoint()?.name ?? name) : name,
+                })),
               current: () => adapter.controls().agents.current,
               onSelect: (value: string) => adapter.controls().agents.select(value),
               keybind: () => command.keybindParts("agent.cycle"),

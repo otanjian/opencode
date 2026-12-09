@@ -1,0 +1,110 @@
+[data-component="rsm-login-gate"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100vw;
+  height: 100vh;
+  padding: 24px;
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+}
+
+[data-component="rsm-login-gate"] [data-slot="card"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  width: 100%;
+  max-width: 420px;
+  text-align: center;
+}
+
+.login-gate-mark {
+  width: 64px;
+  height: 64px;
+  padding: 12px;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: var(--v2-background-bg-layer-02);
+  border: 1px solid var(--v2-border-border-base);
+}
+
+[data-component="rsm-login-gate"] [data-slot="heading"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-component="rsm-login-gate"] h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+[data-component="rsm-login-gate"] [data-slot="heading"] p {
+  margin: 0;
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+  line-height: var(--line-height-base);
+}
+
+[data-component="rsm-login-gate"] [data-slot="form"] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+
+[data-component="rsm-login-gate"] [data-slot="form"] label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+[data-component="rsm-login-gate"] input {
+  width: 100%;
+  padding: 9px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  outline: none;
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+  transition: border-color 0.15s;
+}
+
+[data-component="rsm-login-gate"] input:focus {
+  border-color: var(--v2-border-border-focus);
+}
+
+[data-component="rsm-login-gate"] input:disabled {
+  opacity: 0.6;
+}
+
+[data-component="rsm-login-gate"] [data-slot="hint"] {
+  margin: 0;
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  line-height: var(--line-height-base);
+}
+
+[data-component="rsm-login-gate"] [data-slot="status"] {
+  margin: 0;
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+}
+
+[data-component="rsm-login-gate"] [data-slot="error"] {
+  margin: 0;
+  color: var(--v2-state-fg-danger);
+  font-size: 13px;
+}
+
+[data-component="rsm-login-gate"] [data-slot="tenants"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}

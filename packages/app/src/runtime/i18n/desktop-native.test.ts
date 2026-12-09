@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Brand } from "@opencode/util/brand"
 import {
   createDesktopNativeBundle,
   DESKTOP_NATIVE_ENGLISH,
@@ -23,7 +24,7 @@ describe("desktop native translations", () => {
       const { dict } = await import(`./${locale}`)
       const bundle = createDesktopNativeBundle(locale, (key) => dict[key] ?? DESKTOP_NATIVE_ENGLISH[key])
 
-      expect(bundle.messages["desktop.menu.app"]).toBe("OpenCode")
+      expect(bundle.messages["desktop.menu.app"]).toBe(Brand.productToken)
       expect(bundle.messages["desktop.menu.installCli"]).toBe(install)
       expect(bundle.messages["desktop.menu.supportForum"]).toBe(support)
       expect(bundle.messages["desktop.cli.installed.title"]).toBe(installed)
@@ -61,6 +62,7 @@ describe("desktop native translations", () => {
 
   test("interpolates native templates without changing unknown placeholders", () => {
     expect(formatDesktopNativeMessage("{{known}} {{unknown}}", { known: "yes" })).toBe("yes {{unknown}}")
+    expect(formatDesktopNativeMessage(Brand.productToken)).toBe(Brand.name)
   })
 })
 

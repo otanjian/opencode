@@ -2,6 +2,7 @@ import type { DesktopMenuAction, DesktopZoomLevel } from "@opencode/app/desktop-
 import type { DesktopNativeBundle } from "@opencode/app/i18n/desktop-native"
 import type { StorageSnapshot } from "../shared/ipc-transport"
 import type { WindowBootstrap } from "../shared/window-bootstrap"
+import type { RsmAgentRequest, RsmAgentResult, RsmStatus, RsmWorkbench } from "../shared/ipc-rpc/rsm"
 import type {
   ClipboardImage,
   DirectoryPickerOptions,
@@ -93,4 +94,17 @@ export type ElectronAPI = {
   setKeepServiceRunning(enabled: boolean): Promise<void>
   recordFatalRendererError(error: FatalRendererError): Promise<void>
   setNativeTranslations(bundle: DesktopNativeBundle): Promise<void>
+  rsm: {
+    agentAction(request: RsmAgentRequest): Promise<RsmAgentResult>
+    listWorkbench(): Promise<RsmWorkbench>
+    agentAvatar(id: string): Promise<string | null>
+    status(): Promise<RsmStatus>
+    setServer(origin: string): Promise<RsmStatus>
+    login(): Promise<RsmStatus>
+    cancelLogin(): Promise<RsmStatus>
+    selectTenant(tenantId: string): Promise<RsmStatus>
+    revalidate(): Promise<RsmStatus>
+    logout(): Promise<RsmStatus>
+    onChanged(cb: (status: RsmStatus) => void): () => void
+  }
 }

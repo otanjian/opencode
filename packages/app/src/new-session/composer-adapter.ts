@@ -6,6 +6,8 @@ import type { ComposerSession, NewSessionComposerAdapter } from "@/composer/adap
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls, createComposerModelSelection } from "@/composer/selection"
 import { createComposerProjectControls } from "./project/controller"
+import { agentActionError } from "@/agents-tools/machine"
+import { usePlatform } from "@/runtime/platform/platform"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useLocal } from "@/providers/models/selection"
 import { useData, useServer } from "@/runtime/server/current"
@@ -92,17 +94,66 @@ export function createNewSessionComposerAdapter(props: {
   const serverSDK = useServerSDK()
   const tabs = useTabs()
   const language = useLanguage()
-  const model = createComposerModelSelection({ agent: () => local.agent.current() })
-  const controls = createComposerControls({ model })
+  const platform = usePlatform()
+  const binding = tabs.draft(props.draftID).rsmAgent
+
+  const selectedAgent = () =>
+    binding ? local.agent.list().find((agent) => agent.name === binding.localId) : local.agent.current()
+
+  const model = createComposerModelSelection({ agent: selectedAgent })
+
+  const availableControls = createComposerControls({ model })
+
+  const controls = createMemo(() => {
+    const controls = availableControls()
+
+    if (!binding) return controls
+
+    return {
+      ...controls,
+      agents: {
+        ...controls.agents,
+        current: binding.localId,
+        options: [binding.localId],
+        visible: true,
+        select: () => {},
+      },
+    }
+  })
 
   const adapter: NewSessionComposerAdapter = {
     kind: "new-session",
+    draftID: props.draftID,
     state,
     ready: prompt.ready,
     controls,
     working: () => false,
     submitted: props.submitted,
-    start(selection, submission, message) {
+    async start(selection, submission, message) {
+      if (binding) {
+        const result = await platform.rsm
+          ?.agentAction({
+            origin: binding.origin,
+            tenantId: binding.tenantId,
+            userId: binding.userId,
+            id: binding.id,
+            action: "launch",
+          })
+          .catch(() => undefined)
+
+        if (
+          result?.status !== "ready" ||
+          result.localId !== selection.agent ||
+          result.server !== server.key ||
+          selectedAgent()?.name !== binding.localId
+        ) {
+          const reason = result?.status === "ready" ? "changed" : (result?.status ?? "failed")
+          showToast({ variant: "error", title: language.t(agentActionError[reason]) })
+
+          return
+        }
+      }
+
       const projectDirectory = props.root()
       const worktree = props.worktree()
       const directory = worktree === "main" ? projectDirectory : worktree

@@ -114,7 +114,7 @@ export function createComposerEditor(input: {
   onQuoteComment?: (item: Extract<ComposerComment, { type: "quote" }>, comment: string) => void
   quoteComment?: QuoteCommentController
   onEditor?: (element: HTMLElement) => void
-  onSuggestionSelect?: (item: ComposerSuggestion) => (() => void) | void
+  onSuggestionSelect?: (item: ComposerSuggestion, trigger?: { start: number; text: string }) => (() => void) | void
   view: ComposerEditorView
   attachments?: ComposerAttachmentConfig
 }) {
@@ -357,7 +357,11 @@ export function createComposerEditor(input: {
   })
 
   const commandList = useFilteredList<ComposerSuggestion>({
-    items: () => input.commands(),
+    items: () =>
+      state.popover.type === "command-inline" && state.popover.embeddedStart !== undefined
+        ? input.commands().filter((item) => item.kind === "installed-agent")
+        : input.commands(),
+    groupBy: (item) => item.section ?? "",
     key: (item) => item.id,
     filterKeys: ["trigger", "title"],
   })
@@ -470,7 +474,16 @@ export function createComposerEditor(input: {
       if (event.type === "popover.close") cancelFocus()
       const previous = readState()
       const result = transitionComposer(previous, event, draft.state)
-      const action = event.type === "popover.select" ? input.onSuggestionSelect?.(event.item) : undefined
+
+      const action =
+        event.type === "popover.select"
+          ? input.onSuggestionSelect?.(
+              event.item,
+              previous.popover.type === "command-inline"
+                ? { start: previous.popover.embeddedStart ?? 0, text: "/" + previous.popover.query }
+                : undefined,
+            )
+          : undefined
 
       if (event.type === "popover.select") {
         if (!action) result.commands.forEach(execute)
@@ -751,7 +764,12 @@ export function createComposerEditor(input: {
       if (prompt) draft.setPrompt(prompt, cursor)
 
       if (input.view.draftOnly) return
-      dispatch({ type: "input.changed", value, persist: !prompt })
+      dispatch({
+        type: "input.changed",
+        value,
+        persist: !prompt,
+        searchAgents: input.commands().some((item) => item.kind === "installed-agent"),
+      })
     },
     onCursor(cursor: number) {
       draft.setCursor(cursor)

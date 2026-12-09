@@ -139,15 +139,14 @@ export function HomeView(props: {
           <HomeProviderTip />
         </Show>
       </div>
-      <div class="hidden shrink-0 px-3 py-2 md:block lg:hidden" classList={{ "!hidden": props.projectScope }}>
-        <HomeUtilityNav
-          class="flex"
-          onOpenSettings={props.projects.utility.settings}
-          onOpenHelp={props.projects.utility.help}
-          automations={props.projects.utility.automations}
-          language={props.projects.copy.language}
-        />
-      </div>
+      <HomeUtilityNav
+        class="hidden shrink-0 px-3 py-2 md:flex lg:hidden"
+        classList={{ "!hidden": !!props.projectScope }}
+        onOpenSettings={props.projects.utility.settings}
+        onOpenHelp={props.projects.utility.help}
+        automations={props.projects.utility.automations}
+        language={props.projects.copy.language}
+      />
     </div>
   )
 }

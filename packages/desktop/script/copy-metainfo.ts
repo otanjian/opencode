@@ -1,51 +1,37 @@
+import { brandChannel } from "@opencode/util/brand"
 import { resolveChannel } from "./utils"
 
 const arg = process.argv[2]
 
 const channel = arg === "dev" || arg === "beta" || arg === "prod" ? arg : resolveChannel()
 
-const appId = channel === "prod" ? "ai.opencode.desktop" : `ai.opencode.desktop.${channel}`
+const identity = brandChannel(channel)
 
-const productName = channel === "prod" ? "OpenCode" : `OpenCode ${channel.charAt(0).toUpperCase() + channel.slice(1)}`
+const summary = `AI-assisted coding desktop client${channel !== "prod" ? ` (${channel})` : ""}`
 
-const summary = `Open source AI coding agent${channel !== "prod" ? ` (${channel})` : ""}`
-
+// No RDAI website, bug tracker or screenshot service is configured yet, so the metainfo only states what is true.
 const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>${appId}</id>
+  <id>${identity.appID}</id>
 
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
 
-  <name>${productName}</name>
+  <name>${identity.displayName}</name>
   <summary>${summary}</summary>
-
-  <developer id="ly.anoma">
-    <name>Anomaly Innovations Inc.</name>
-  </developer>
 
   <description>
     <p>
-      OpenCode is an open source agent that helps you write and run code with any AI model.
+      ${identity.displayName} is a desktop client for AI-assisted coding.
     </p>
   </description>
 
-  <launchable type="desktop-id">${appId}.desktop</launchable>
+  <launchable type="desktop-id">${identity.appID}.desktop</launchable>
 
   <content_rating type="oars-1.1" />
-
-  <url type="bugtracker">https://github.com/anomalyco/opencode/issues</url>
-  <url type="homepage">https://opencode.ai</url>
-  <url type="vcs-browser">https://github.com/anomalyco/opencode</url>
-
-  <screenshots>
-    <screenshot type="default">
-      <image>https://raw.githubusercontent.com/anomalyco/opencode/b75d4d1c5ec449585d515c756fc81f080a157a9a/packages/web/src/assets/lander/screenshot.png</image>
-    </screenshot>
-  </screenshots>
 </component>
 `
 
-await Bun.write(`resources/${appId}.metainfo.xml`, xml)
+await Bun.write(`resources/${identity.appID}.metainfo.xml`, xml)
 
-console.log(`Generated metainfo for ${channel} at resources/${appId}.metainfo.xml`)
+console.log(`Generated metainfo for ${channel} at resources/${identity.appID}.metainfo.xml`)

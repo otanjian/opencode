@@ -2,6 +2,7 @@ import { Title } from "@solidjs/meta"
 import { createEffect, createMemo, Show, Suspense, type ParentProps } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createMediaQuery } from "@solid-primitives/media"
+import { PRODUCT_NAME } from "@/runtime/brand"
 import { ResizeHandle } from "@opencode/ui/resize-handle"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { prefersReducedMotion } from "@opencode/ui/motion"
@@ -27,6 +28,8 @@ import { createPanelMotion, guardClosingFocus, panelOpacity, setPanelResizing } 
 import { createSidebarPeek } from "@/shell/sidebar-peek"
 import { windowDragEnabled } from "@/session/header/drag-area"
 import { useLayout } from "@/shell/state/layout"
+import { createRsmAccount } from "@/runtime/rsm/account"
+import { RsmLoginGate, rsmGateStage } from "@/runtime/rsm/login-gate"
 
 type SidebarPose = { closed: number; peek: number | undefined }
 
@@ -37,7 +40,13 @@ export default function Layout(props: ParentProps) {
 
   if (platform.settingsWindow) return <SettingsWindowShell>{props.children}</SettingsWindowShell>
 
-  return <MainShell>{props.children}</MainShell>
+  const account = createRsmAccount()
+
+  return (
+    <Show when={rsmGateStage(account.status()) !== "none"} fallback={<MainShell>{props.children}</MainShell>}>
+      <RsmLoginGate />
+    </Show>
+  )
 }
 
 const settingsMacTitlebarHeight = 42
@@ -94,7 +103,7 @@ function SettingsWindowShell(props: ParentProps) {
         "--shell-bottom-inset": "8px",
       }}
     >
-      <Title>{`${language.t("sidebar.settings")} · OpenCode`}</Title>
+      <Title>{`${language.t("sidebar.settings")} · ${PRODUCT_NAME}`}</Title>
       <Show when={customTitlebar()}>
         <header
           data-slot="settings-window-titlebar"

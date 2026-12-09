@@ -2,6 +2,7 @@ export * as DeepLinks from "./index"
 
 import type { BrowserWindow } from "electron"
 import { consoleReturnWindow } from "../../shared/deep-links"
+import { APP_SCHEME } from "../constants"
 import { DeepLinkReceived } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
 import { getLastFocusedWindow, getWindowByID } from "../windows"
@@ -20,7 +21,7 @@ export function make(focus: (win: BrowserWindow | null) => void): Interface {
   return {
     receive: (urls) => {
       const queued = urls.filter((url) => {
-        const target = consoleReturnWindow(url)
+        const target = consoleReturnWindow(url, APP_SCHEME)
 
         // A Console return only brings back the window that started the sign-in.
         if (target) focus(getWindowByID(target) ?? getLastFocusedWindow())

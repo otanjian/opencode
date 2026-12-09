@@ -28,6 +28,20 @@ export const state = sqliteTable(
   (table) => [primaryKey({ columns: [table.name, table.key] })],
 )
 
+// Confirmed user installs are private main-process state, scoped to the enterprise identity.
+export const rsmInstall = sqliteTable(
+  "rsm_agent_install",
+  {
+    origin: text().notNull(),
+    user_id: text().notNull(),
+    tenant_id: text().notNull(),
+    agent_id: text().notNull(),
+    revision: text().notNull(),
+    manifest: text(),
+  },
+  (table) => [primaryKey({ columns: [table.origin, table.user_id, table.tenant_id, table.agent_id] })],
+)
+
 // GUI plugin enable state, for built-in and plugin GUIs alike. A plugin gets a row only once its
 // enable state changes. `manifest` and `revision` are unused; they stay because releases from 2.0.24
 // until the rename still read them, through the read-only `extension` view the rename migration leaves, so a

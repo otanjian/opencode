@@ -1,7 +1,9 @@
 import { For, Show } from "solid-js"
+import { Brand } from "@opencode/util/brand"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
+import appLicense from "../../../../../../LICENSE?raw"
 import { fonts } from "./fonts"
 import { crateNotices, notices } from "./notices"
 
@@ -27,6 +29,16 @@ export default function DialogThirdPartyNotices() {
       <DialogBody>
         <div class="settings-notices-scroll" data-scrollable>
           <div class="settings-notices">
+            <section class="settings-notice">
+              <div class="settings-notice-heading">
+                <span>{Brand.name}</span>
+                <span>MIT License</span>
+              </div>
+              <details>
+                <summary>{language.t("settings.about.notices.license")}</summary>
+                <pre>{appLicense.trim()}</pre>
+              </details>
+            </section>
             <For each={notices}>
               {(entry) => (
                 <section class="settings-notice">

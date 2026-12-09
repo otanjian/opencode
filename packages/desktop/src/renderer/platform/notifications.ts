@@ -44,9 +44,10 @@ export function createDesktopNotify(
         return api.showToast({ tag: options.tag, title, body }).catch(() => undefined)
       }
 
+      // Resolved against the renderer document, so the packaged app also reads the favicon beside index.html.
       const notification = new Notification(title, {
         body: description ?? "",
-        icon: "https://opencode.ai/favicon-96x96-v3.png",
+        icon: "favicon-96x96-v3.png",
         silent: true,
       })
 

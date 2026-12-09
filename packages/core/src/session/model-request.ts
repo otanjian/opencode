@@ -32,6 +32,7 @@ import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Option, Result, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { RsmRuntime } from "../rsm-runtime.js"
 import { App } from "../app.js"
 import { Instructions } from "../instructions/index.js"
 import { Mime } from "../mime.js"
@@ -446,6 +447,10 @@ export const layer = Layer.effect(
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
       const session = input.session
+      const enterprise = RsmRuntime.current()
+      const checkModel = () =>
+        Effect.promise(() => RsmRuntime.requireModel(kind === "primary" ? input.agent : session.agent))
+      if (enterprise) yield* checkModel()
       const model = input.model
       const scope = { sessionID: session.id, agent: input.agent, model: model.ref, kind }
       const tools = input.tools ?? {
@@ -550,36 +555,43 @@ export const layer = Layer.effect(
       const hasHttpHooks =
         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
         (yield* hooks.has("session", "http.response", model.ref.providerID))
-      const http: StreamOptions["http"] = hasHttpHooks
-        ? (req, handler) =>
-            Effect.gen(function* () {
-              const request = yield* HttpClientRequest.toWeb(req)
-              const before = yield* hooks.trigger("session", "http.request", { ...scope, request, response: undefined })
-              const reply = (sent: HttpClientRequest.HttpClientRequest, response: Response) =>
-                hooks
-                  .trigger("session", "http.response", { ...scope, request: before.request, response })
-                  .pipe(Effect.map((after) => HttpClientResponse.fromWeb(sent, after.response)))
-              if (before.response) return yield* reply(HttpClientRequest.fromWeb(before.request), before.response)
-              // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
-              // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
-              const sent =
-                before.request === request
-                  ? HttpClientRequest.setBody(HttpClientRequest.fromWeb(request), req.body)
-                  : before.request.body
-                    ? HttpClientRequest.bodyUint8Array(
-                        HttpClientRequest.fromWeb(before.request),
-                        new Uint8Array(yield* Effect.promise(() => before.request.clone().arrayBuffer())),
-                        before.request.headers.get("content-type") ?? undefined,
-                      )
-                    : HttpClientRequest.fromWeb(before.request)
-              const res = yield* handler(sent)
-              const response = new Response(
-                [204, 205, 304].includes(res.status) ? null : yield* Stream.toReadableStreamEffect(res.stream),
-                { status: res.status, headers: res.headers },
-              )
-              return yield* reply(sent, response)
-            })
-        : undefined
+      const http: StreamOptions["http"] =
+        hasHttpHooks || enterprise
+          ? (req, handler) =>
+              Effect.gen(function* () {
+                if (enterprise) yield* checkModel()
+                if (!hasHttpHooks) return yield* handler(req)
+                const request = yield* HttpClientRequest.toWeb(req)
+                const before = yield* hooks.trigger("session", "http.request", {
+                  ...scope,
+                  request,
+                  response: undefined,
+                })
+                const reply = (sent: HttpClientRequest.HttpClientRequest, response: Response) =>
+                  hooks
+                    .trigger("session", "http.response", { ...scope, request: before.request, response })
+                    .pipe(Effect.map((after) => HttpClientResponse.fromWeb(sent, after.response)))
+                if (before.response) return yield* reply(HttpClientRequest.fromWeb(before.request), before.response)
+                // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
+                // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
+                const sent =
+                  before.request === request
+                    ? HttpClientRequest.setBody(HttpClientRequest.fromWeb(request), req.body)
+                    : before.request.body
+                      ? HttpClientRequest.bodyUint8Array(
+                          HttpClientRequest.fromWeb(before.request),
+                          new Uint8Array(yield* Effect.promise(() => before.request.clone().arrayBuffer())),
+                          before.request.headers.get("content-type") ?? undefined,
+                        )
+                      : HttpClientRequest.fromWeb(before.request)
+                const res = yield* handler(sent)
+                const response = new Response(
+                  [204, 205, 304].includes(res.status) ? null : yield* Stream.toReadableStreamEffect(res.stream),
+                  { status: res.status, headers: res.headers },
+                )
+                return yield* reply(sent, response)
+              })
+          : undefined
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
       // which transport actually carries the request, so both hook families are always offered.
       const webSocket =
@@ -596,9 +608,13 @@ export const layer = Layer.effect(
                     })
                     .pipe(Effect.map((event) => ({ url: event.url, headers: event.headers }))),
                 send: (frame) =>
-                  hooks
-                    .trigger("session", "experimental.ws.send", { ...scope, frame })
-                    .pipe(Effect.map((event) => event.frame)),
+                  (enterprise ? checkModel() : Effect.void).pipe(
+                    Effect.andThen(
+                      hooks
+                        .trigger("session", "experimental.ws.send", { ...scope, frame })
+                        .pipe(Effect.map((event) => event.frame)),
+                    ),
+                  ),
                 receive: (frame) =>
                   hooks
                     .trigger("session", "experimental.ws.receive", { ...scope, frame })

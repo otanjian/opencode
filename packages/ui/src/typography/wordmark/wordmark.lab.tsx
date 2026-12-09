@@ -6,7 +6,7 @@ export default {
   id: "ui-wordmark",
   component: Wordmark,
   tags: ["autodocs"],
-  args: { fade: true, muted: true, outline: false },
+  args: { muted: true },
   render: (args: ComponentProps<typeof Wordmark>) => (
     <div style={{ width: "360px", color: "var(--text-base)" }}>
       <Wordmark {...args} />
@@ -16,4 +16,4 @@ export default {
 
 export const Basic = {}
 
-export const Outline = { args: { outline: true, muted: false, fade: false } }
+export const FullOpacity = { args: { muted: false } }

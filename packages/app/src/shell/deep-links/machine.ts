@@ -1,9 +1,13 @@
-// `opencode://` links opened with the desktop app:
+import { brandChannel } from "@opencode/util/brand"
+
+// `rongdaai://` links opened with the desktop app:
 // - `open-project?directory=<folder>` opens the folder as a project on the app's own server, in a new session.
 // - `new-session?directory=<folder>&prompt=<text>` does the same with the prompt typed in, not sent.
 // - `session/<id>` opens the session from the app's own server, else the first other server that has it.
 // Folder links show their folder and open once the user accepts, one at a time in the order they came.
 // A link ready to open before the app can open it (one that started the app) waits until it can.
+
+const DEFAULT_SCHEME = brandChannel("prod").scheme
 
 export type FolderDeepLink =
   | { readonly type: "open-project"; readonly directory: string }
@@ -47,9 +51,13 @@ const READY: DeepLinkServer = { status: "ready" }
 
 export const INITIAL_DEEP_LINK_STATE: DeepLinkState = { confirm: { status: "idle", attempt: 0 }, server: WAITING }
 
-export function transitionDeepLinks(state: DeepLinkState, event: DeepLinkEvent): DeepLinkTransition {
+export function transitionDeepLinks(
+  state: DeepLinkState,
+  event: DeepLinkEvent,
+  scheme = DEFAULT_SCHEME,
+): DeepLinkTransition {
   if (event.type === "links.received") {
-    const links = event.urls.flatMap((url) => parseDeepLink(url) ?? [])
+    const links = event.urls.flatMap((url) => parseDeepLink(url, scheme) ?? [])
 
     if (links.length === 0) return { state, effects: [] }
 
@@ -104,11 +112,11 @@ export function transitionDeepLinks(state: DeepLinkState, event: DeepLinkEvent):
   return { state: { ...state, server: WAITING }, effects: [] }
 }
 
-export function parseDeepLink(value: string): DeepLink | undefined {
+export function parseDeepLink(value: string, scheme = DEFAULT_SCHEME): DeepLink | undefined {
   if (!URL.canParse(value)) return
   const url = new URL(value)
 
-  if (url.protocol !== "opencode:") return
+  if (url.protocol !== `${scheme}:`) return
 
   if (url.hostname === "session") return parseSessionLink(url)
   const directory = url.searchParams.get("directory")

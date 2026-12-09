@@ -2,9 +2,26 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import type { SessionMessageUser } from "@opencode/client/promise"
 import { extractPromptContext, extractPromptFromMessage, type PromptSource } from "./prompt"
-import { attachmentMentionLabels } from "./prompt-parts"
+import { attachmentMentionLabels, withoutAgentQuery } from "./prompt-parts"
 import { buildPromptRequest } from "./request"
 import { contextItemKey, Prompt } from "./schema"
+
+test("selecting an installed agent removes only the matching query and keeps the attachment", () => {
+  const attachment = {
+    type: "path" as const,
+    id: "drawing",
+    filename: "drawing.png",
+    mime: "image/png",
+    path: "/drawings/drawing.png",
+  }
+
+  const draft = [{ type: "text" as const, content: "报价 /图纸 草稿", start: 0, end: 9 }, attachment]
+  expect(withoutAgentQuery(draft, { start: 3, text: "/图纸" })).toEqual([
+    { type: "text", content: "报价  草稿", start: 0, end: 6 },
+    attachment,
+  ])
+  expect(withoutAgentQuery(draft, { start: 3, text: "/其他" })).toEqual(draft)
+})
 
 describe("extractPromptFromMessage", () => {
   test("restores a renamed session and preserves file offsets when resubmitted", () => {

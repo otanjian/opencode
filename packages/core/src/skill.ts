@@ -5,6 +5,10 @@ import { FSUtil } from "@opencode/util/fs-util"
 import path from "path"
 import { Brand, Context, Effect, Layer, Schema, Types } from "effect"
 import { Skill } from "@opencode/schema/skill"
+import { ConfigMarkdown } from "./config/markdown.js"
+import { RsmRuntime } from "./rsm-runtime.js"
+import { AbsolutePath } from "./schema.js"
+import { Hash } from "@opencode/util/hash"
 import { Bus } from "./bus.js"
 import { PermissionPolicy } from "./permission/policy.js"
 import { State } from "./state.js"
@@ -151,8 +155,9 @@ export const prepare = Effect.fn("Skill.prepare")(function* (
   virtualFiles?: ReadonlyArray<FilePath>,
 ) {
   const location = locate(skill)
-  if (location._tag === "virtual") {
-    const directory = uri(skill.id)
+  const directory = location._tag === "virtual" ? uri(skill.id) : location.directory
+  // Distributed packages enumerate their verified resources through the same skill:// reader as virtual skills.
+  if (location._tag === "virtual" || (RsmRuntime.current() && virtualFiles)) {
     const files = (virtualFiles ?? [])
       .filter((file) => file !== manifest)
       .toSorted()
@@ -163,7 +168,6 @@ export const prepare = Effect.fn("Skill.prepare")(function* (
       output: toModelOutput(skill, files),
     }
   }
-  const directory = location.directory
   const files =
     path.basename(skill.path) === "SKILL.md"
       ? (yield* fs.scan("**/*", {
@@ -288,8 +292,74 @@ const layer = Layer.effect(
       ),
     })
 
+    const runtime = RsmRuntime.current()
+    const bound = new Map<ID, Entry>()
+    if (runtime) {
+      const fs = yield* FSUtil.Service
+      for (const skill of runtime.binding.skills) {
+        const id = ID.make(skill.name)
+        const files = new Map<FilePath, File>()
+        for (const resource of skill.files) {
+          const file = parseFilePath(resource.relative_path)
+          if (!file) throw new Error("Invalid enterprise skill file")
+          files.set(
+            file,
+            Effect.gen(function* () {
+              const allowed = yield* Effect.promise(() =>
+                runtime.authorize({ kind: "skill", resource_id: skill.resource_id, digest: skill.digest }),
+              )
+              if (!allowed)
+                return yield* new LoadError({
+                  skill: id,
+                  reason: {
+                    _tag: "NotConfirmed",
+                    server: "RDAI",
+                    uri: uri(id, file),
+                    detail: "Enterprise skill authorization denied",
+                  },
+                })
+              const bytes = yield* fs.readFile(path.join(path.dirname(skill.path), file)).pipe(
+                Effect.mapError(
+                  () =>
+                    new LoadError({
+                      skill: id,
+                      reason: { _tag: "Unavailable", file, detail: "Unable to read installed package" },
+                    }),
+                ),
+              )
+              if ("sha256:" + Hash.sha256(Buffer.from(bytes)) !== resource.digest)
+                return yield* new LoadError({
+                  skill: id,
+                  reason: { _tag: "Mismatch", file, check: "digest", detail: "Installed file changed" },
+                })
+              return bytes
+            }),
+          )
+        }
+        const main = files.get(manifest)
+        if (!main || !Effect.isEffect(main)) throw new Error("Missing enterprise skill entrypoint")
+        files.delete(manifest)
+        bound.set(id, {
+          info: {
+            id,
+            name: Name.make(skill.name),
+            description: skill.description,
+            path: AbsolutePath.make(skill.path),
+            content: "",
+          },
+          files,
+          load: main.pipe(
+            Effect.map(
+              (bytes) =>
+                ConfigMarkdown.parse(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes)).content,
+            ),
+          ),
+        })
+      }
+    }
+    const entries = () => (runtime ? bound : state.get().entries)
     const content = Effect.fn("Skill.content")(function* (id: ID) {
-      const entry = state.get().entries.get(id)
+      const entry = entries().get(id)
       if (!entry) return ""
       // A plugin can set `content` on a lazy skill, and what it set wins.
       if (!entry.load || entry.info.content) return entry.info.content
@@ -300,15 +370,15 @@ const layer = Layer.effect(
       transform: state.transform,
       reload: state.reload,
       get: Effect.fn("Skill.get")(function* (id) {
-        return state.get().entries.get(id)?.info
+        return entries().get(id)?.info
       }),
       content,
       files: Effect.fn("Skill.files")(function* (id) {
-        const entry = state.get().entries.get(id)
+        const entry = entries().get(id)
         return entry && Array.from(entry.files.keys())
       }),
       read: Effect.fn("Skill.read")(function* (id, file) {
-        const entry = state.get().entries.get(id)
+        const entry = entries().get(id)
         if (!entry) return yield* new NotFoundError({ skill: id })
         const value = file === manifest ? yield* content(id) : entry.files.get(file)
         if (value === undefined) return yield* new FileNotFoundError({ skill: id, file })
@@ -316,10 +386,11 @@ const layer = Layer.effect(
         return typeof loaded === "string" ? new TextEncoder().encode(loaded) : loaded
       }),
       list: Effect.fn("Skill.list")(function* () {
-        return Array.from(state.get().entries.values(), (entry) => entry.info)
+        return Array.from(entries().values(), (entry) => entry.info)
       }),
       resolve: Effect.fn("Skill.resolve")(function* (id) {
-        const known = state.get().entries.get(ID.make(id))
+        const known = entries().get(ID.make(id))
+        if (runtime) return known?.info
         if (known) return known.info
         for (const resolver of state.get().resolvers) {
           const found = yield* resolver(id)
@@ -328,14 +399,14 @@ const layer = Layer.effect(
         return undefined
       }),
       approval: Effect.fn("Skill.approval")(function* (id) {
-        const origin = state.get().entries.get(id)?.origin
+        const origin = entries().get(id)?.origin
         if (!origin) return { resources: [id], save: [id] }
         const versioned = `${id}@${origin.version}`
         return { resources: [id, versioned], save: [versioned] }
       }),
       instructions: Effect.fn("Skill.instructions")(function* (id) {
         const body = yield* content(id)
-        const origin = state.get().entries.get(id)?.origin
+        const origin = entries().get(id)?.origin
         if (!origin) return body
         return `This skill comes from MCP server "${origin.server}", not from this machine.\n\n${body}`
       }),
@@ -346,5 +417,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node],
+  deps: [Bus.node, FSUtil.node],
 })

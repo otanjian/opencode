@@ -2,6 +2,7 @@ import { Show } from "solid-js"
 import { Icon } from "@opencode/ui/icon"
 import { Keybind } from "@opencode/ui/keybind"
 import { useLanguage } from "@/runtime/i18n/language"
+import { usePlatform } from "@/runtime/platform/platform"
 import { useSettings } from "@/settings/model"
 
 /** A row in the vertical sidebar's action block: All sessions, Automations, Settings and the like. */
@@ -40,6 +41,7 @@ export function SidebarAction(props: {
 /** What the sidebar's home action is called in the current layout. */
 export function useSidebarHomeLabel() {
   const settings = useSettings()
+  const platform = usePlatform()
 
   const language = useLanguage()
 
@@ -48,6 +50,6 @@ export function useSidebarHomeLabel() {
 
     if (settings.appearance.homeSearch()) return language.t("navigation.allSessions")
 
-    return language.t("home.title")
+    return language.t(platform.platform === "desktop" ? "home.projects" : "home.title")
   }
 }

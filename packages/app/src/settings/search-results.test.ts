@@ -18,6 +18,7 @@ function index(input: Partial<Parameters<typeof settingsSearchIndex>[0]> = {}) {
     servers,
     selected: "local",
     desktop: false,
+    enterprise: false,
     linux: false,
     browser: false,
     mobile: false,
@@ -67,6 +68,13 @@ describe("settings search index", () => {
     expect(targets({ mobile: true })).toContain("settings-mobile-titlebar-bottom")
     expect(targets({})).not.toContain("settings-question-submit-key")
     expect(targets({ classicQuestions: true })).toContain("settings-question-submit-key")
+  })
+
+  test("indexes the enterprise account page only while that mode is on", () => {
+    const tabs = (input: Parameters<typeof index>[0]) => index(input).map((item) => item.view.tab)
+
+    expect(tabs({ desktop: true })).not.toContain("account")
+    expect(tabs({ enterprise: true })).toContain("account")
   })
 
   test("uses section labels and stable identities independent of translated text", () => {

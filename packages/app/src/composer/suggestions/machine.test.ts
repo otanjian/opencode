@@ -125,6 +125,12 @@ test.each<{
     popover: { type: "closed" },
   },
   {
+    name: "searches installed agents after existing draft text",
+    event: { type: "input.changed", value: "报价 /图纸", searchAgents: true, persist: false },
+    draft: persisted("报价 /图纸"),
+    popover: { type: "command-inline", query: "图纸", embeddedStart: 3 },
+  },
+  {
     name: "opens nested slash command names",
     event: { type: "input.changed", value: "/review/" },
     popover: { type: "command-inline", query: "review/" },

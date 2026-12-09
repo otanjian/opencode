@@ -36,4 +36,14 @@ export const migrations = [
       "CREATE VIEW `extension` AS SELECT `id`, `enabled`, `manifest`, `revision` FROM `plugin`;",
     ],
   },
+  {
+    id: "20261209092737_rsm-agent-install",
+    statements: [
+      "CREATE TABLE `rsm_agent_install` (\n\t`origin` text NOT NULL,\n\t`user_id` text NOT NULL,\n\t`tenant_id` text NOT NULL,\n\t`agent_id` text NOT NULL,\n\t`revision` text NOT NULL,\n\tCONSTRAINT `rsm_agent_install_pk` PRIMARY KEY(`origin`, `user_id`, `tenant_id`, `agent_id`)\n);",
+    ],
+  },
+  {
+    id: "20261209102135_installed-agent-manifest",
+    statements: ["ALTER TABLE `rsm_agent_install` ADD `manifest` text;"],
+  },
 ]

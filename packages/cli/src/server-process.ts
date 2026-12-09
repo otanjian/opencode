@@ -46,6 +46,11 @@ export const run = Effect.fnUntraced(function* (options: Options) {
 })
 
 const processEffect = Effect.fnUntraced(function* (options: Options) {
+  if (options.mode === "stdio" && process.env.OPENCODE_RSM_BRIDGE === "1") {
+    delete process.env.OPENCODE_RSM_BRIDGE
+    const { bindDesktopRuntime } = yield* Effect.promise(() => import("@opencode/server/rsm-runtime"))
+    yield* Effect.promise(bindDesktopRuntime)
+  }
   const inherited = process.env.OPENCODE_PTY_HANDOFF
   delete process.env.OPENCODE_PTY_HANDOFF
   const handoff =

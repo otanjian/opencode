@@ -1,0 +1,106 @@
+/**
+ * The enterprise account as the app reads it from the desktop main process.
+ *
+ * These mirror the main process contract in `packages/desktop/src/shared/ipc-rpc/rsm.ts`; the app cannot import that
+ * package, and nothing here is a credential: the native session Bearer never leaves the main process.
+ */
+export type RsmAccount = {
+  userId: string
+  username: string
+  displayName: string
+  isPlatformAdmin: boolean
+  mustChangePassword: boolean
+}
+
+export type RsmTenant = {
+  id: string
+  code: string
+  name: string
+}
+
+export type RsmFailure = {
+  code:
+    | "authorization-cancelled"
+    | "authorization-timeout"
+    | "authorization-failed"
+    | "client-unregistered"
+    | "unverified"
+    | "session-expired"
+    | "membership-revoked"
+    | "password-change-required"
+    | "account-disabled"
+  message?: string
+}
+
+export type RsmPermission =
+  | { status: "unavailable"; reason: "no-tenant" | "no-selection" | "password-change" }
+  | { status: "loading"; tenantId: string }
+  | { status: "verified"; tenantId: string; permissions: readonly string[]; authorizationMode: string | null }
+  | { status: "failed"; tenantId: string; failure: RsmFailure }
+
+export type RsmStatus = {
+  enabled: boolean
+  /** The rsmagent origin this window talks to; the sign-in screen shows and edits it. */
+  origin: string
+  installed?: readonly { id: string; name: string }[]
+  runtimes?: readonly { key: string; url: string; directory: string; name: string; agentId?: string }[]
+  phase: "signed-out" | "authorizing" | "verifying" | "signed-in"
+  account: RsmAccount | null
+  tenants: readonly RsmTenant[]
+  tenantId: string | null
+  permission: RsmPermission | null
+  /** Why the account is not verified, or why the last verification failed. */
+  failure: RsmFailure | null
+  /** The user signed out, but the server did not confirm revoking the native session. */
+  remoteLogoutUnconfirmed: boolean
+}
+
+export type RsmWorkbenchAgent = {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly avatar: string | null
+  readonly tags: readonly string[]
+}
+
+export type RsmWorkbench =
+  | { status: "ready"; agents: readonly RsmWorkbenchAgent[]; installed: readonly string[] }
+  | { status: "failed" | "forbidden" | "expired" }
+
+export type RsmAgentRequest = {
+  origin: string
+  userId: string
+  tenantId: string
+  id: string
+  action: "install" | "launch"
+}
+
+export type RsmAgentResult =
+  | { status: "ready"; localId: string; server: string }
+  | {
+      status:
+        | "expired"
+        | "forbidden"
+        | "unavailable"
+        | "runtime-missing"
+        | "incompatible"
+        | "model-unavailable"
+        | "changed"
+        | "missing"
+        | "failed"
+    }
+
+export type RsmPlatform = {
+  agentAction(request: RsmAgentRequest): Promise<RsmAgentResult>
+  listWorkbench(): Promise<RsmWorkbench>
+  agentAvatar(id: string): Promise<string | null>
+  status(): Promise<RsmStatus>
+  setServer(origin: string): Promise<RsmStatus>
+  login(): Promise<RsmStatus>
+  cancelLogin(): Promise<RsmStatus>
+  selectTenant(tenantId: string): Promise<RsmStatus>
+  revalidate(): Promise<RsmStatus>
+  logout(): Promise<RsmStatus>
+  /** Every snapshot the main process publishes, for every window. */
+  onChanged(listener: (status: RsmStatus) => void): () => void
+}

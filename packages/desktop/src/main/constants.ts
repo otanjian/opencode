@@ -13,4 +13,6 @@ export const APP_NAME = identity.appName
 
 export const APP_ID = identity.appID
 
+export const APP_SCHEME = identity.scheme
+
 export const APP_USER_MODEL_ID = identity.appUserModelID

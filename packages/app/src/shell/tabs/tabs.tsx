@@ -37,6 +37,7 @@ import {
   createMemoryComposerState,
   type ComposerState,
   type PromptModel,
+  type Prompt,
 } from "@/composer/state"
 import { appendPrompt, promptLength } from "@/composer/prompt-parts"
 import { TabStorage } from "./schema"
@@ -621,7 +622,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       /** Opens a draft tab; pass `draftID` to know it before the draft opens. */
       async newDraft(
         draft: Omit<DraftTab, "type" | "draftID"> & { draftID?: string },
-        prompt?: string,
+        prompt?: string | Prompt,
         model?: PromptModel,
         options?: { selection?: { start: number; end: number } },
       ) {

@@ -678,7 +678,6 @@ export const dict = {
   "settings.tab.about": "정보",
   "settings.about.version": "버전 {{version}}",
   "settings.about.devVersion": "개발",
-  "settings.about.license": "MIT 라이선스로 배포",
   "settings.about.otherContributor.one": "외 {{count}}명",
   "settings.about.otherContributor.other": "외 {{count}}명",
   "settings.about.firstPublished": "미국 미주리주에서 처음 출간",

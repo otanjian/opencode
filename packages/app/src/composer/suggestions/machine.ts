@@ -14,7 +14,13 @@ export type ComposerPopoverState =
   // Plain arrows recall history entries into the draft, with no list open.
   | { readonly type: "browsing"; readonly index: number; readonly saved: ComposerSavedDraft }
   | { readonly type: "context"; readonly query: string; readonly activeID?: string; readonly chosen?: boolean }
-  | { readonly type: "command-inline"; readonly query: string; readonly activeID?: string; readonly chosen?: boolean }
+  | {
+      readonly type: "command-inline"
+      readonly query: string
+      readonly embeddedStart?: number
+      readonly activeID?: string
+      readonly chosen?: boolean
+    }
   | { readonly type: "command-menu"; readonly query: string; readonly activeID?: string; readonly chosen?: boolean }
   | {
       readonly type: "history"
@@ -37,7 +43,12 @@ export type ComposerInteractionState = {
 }
 
 export type ComposerInteractionEvent =
-  | { readonly type: "input.changed"; readonly value: string; readonly persist?: boolean }
+  | {
+      readonly type: "input.changed"
+      readonly value: string
+      readonly searchAgents?: boolean
+      readonly persist?: boolean
+    }
   /** The draft changed outside typing (an attachment or a comment); recalled history becomes the draft. */
   | { readonly type: "draft.edited" }
   | { readonly type: "commands.open" }
@@ -135,7 +146,8 @@ export function transitionComposer(
   event: ComposerInteractionEvent,
   persisted: ComposerPersistedState,
 ): ComposerEditorTransition {
-  if (event.type === "input.changed") return inputChanged(state, event.value, event.persist !== false, persisted)
+  if (event.type === "input.changed")
+    return inputChanged(state, event.value, event.persist !== false, persisted, event.searchAgents)
 
   if (event.type === "draft.edited")
     return state.popover.type === "browsing" ? changed({ ...state, popover: CLOSED }) : unchanged(state)
@@ -206,6 +218,7 @@ function inputChanged(
   value: string,
   persist: boolean,
   persisted: ComposerPersistedState,
+  searchAgents?: boolean,
 ): ComposerEditorTransition {
   if (selectComposerMode(persisted) === "normal" && value === "!") {
     return changed({ ...state, popover: CLOSED, focus: "editor" }, [SHELL, { type: "draft.setText", value: "" }])
@@ -227,7 +240,25 @@ function inputChanged(
     ])
   }
 
-  const command = value.startsWith("/") ? value.match(/^\/(\S*)$/) : null
+  const command = value.match(/^\/(\S*)$/)
+  const prefix = value.slice(0, persisted.cursor ?? value.length)
+  const embedded = searchAgents && !command ? prefix.match(/(?:^|\s)\/(\S*)$/) : null
+
+  if (embedded) {
+    const query = embedded[1] ?? ""
+
+    return changed(
+      {
+        ...state,
+        popover: { type: "command-inline", query, embeddedStart: prefix.length - query.length - 1 },
+        focus: "editor",
+      },
+      [
+        ...(persist ? [{ type: "draft.setText" as const, value }] : []),
+        { type: "popover.filter", popover: "command", query },
+      ],
+    )
+  }
 
   if (command) {
     const query = command[1] ?? ""

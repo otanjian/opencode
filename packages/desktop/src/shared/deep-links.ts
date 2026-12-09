@@ -1,8 +1,8 @@
-// `opencode://console/authorized?window=<id>` brings back the window that started a Console sign-in. Main handles it
-// itself; every other `opencode://` link goes to the app (`packages/app/src/shell/deep-links/machine.ts`).
+// `rongdaai://console/authorized?window=<id>` brings back the window that started a Console sign-in. Main handles it
+// itself; every other link of the channel's scheme goes to the app (`packages/app/src/shell/deep-links/machine.ts`).
 
-export function consoleReturnWindow(value: string) {
-  const url = parseDeepLink(value)
+export function consoleReturnWindow(value: string, scheme: string) {
+  const url = parseDeepLink(value, scheme)
 
   if (url?.hostname !== "console" || url.pathname !== "/authorized") return
   const id = url.searchParams.get("window")
@@ -12,11 +12,11 @@ export function consoleReturnWindow(value: string) {
   return id
 }
 
-function parseDeepLink(value: string) {
+function parseDeepLink(value: string, scheme: string) {
   if (!URL.canParse(value)) return
   const url = new URL(value)
 
-  if (url.protocol !== "opencode:") return
+  if (url.protocol !== `${scheme}:`) return
 
   return url
 }

@@ -21,6 +21,15 @@ export const Draft = Persistence.struct({
   directory: Schema.String,
   worktree: Persistence.optional(Schema.String),
   branch: Persistence.optional(Schema.String),
+  rsmAgent: Schema.optional(
+    Persistence.struct({
+      origin: Schema.NonEmptyString,
+      userId: Schema.NonEmptyString,
+      tenantId: Schema.NonEmptyString,
+      id: Schema.NonEmptyString,
+      localId: Schema.NonEmptyString,
+    }),
+  ),
   mcp: Persistence.optional(Persistence.struct({ target: Schema.String, states: Persistence.record(Schema.Boolean) })),
 })
 

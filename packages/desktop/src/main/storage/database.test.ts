@@ -14,7 +14,7 @@ const tables = (db: ReturnType<typeof drizzle>) =>
     .all<{ name: string }>(sql`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
     .map((row) => row.name)
 
-const expected = ["blob", "document", "migration", "plugin", "state"]
+const expected = ["blob", "document", "migration", "plugin", "rsm_agent_install", "state"]
 
 describe("database", () => {
   test("bootstraps every table on a fresh database and is idempotent", () => {

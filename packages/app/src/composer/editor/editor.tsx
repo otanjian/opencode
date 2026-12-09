@@ -1557,6 +1557,14 @@ function ComposerEditorPopover(props: {
             <Key each={props.items} by="id">
               {(item, index) => (
                 <>
+                  <Show when={item().section && props.items[index() - 1]?.section !== item().section}>
+                    <div
+                      data-slot="composer-suggestions-section"
+                      class="px-2 py-1 text-[11px] font-medium text-v2-text-text-faint"
+                    >
+                      {item().section}
+                    </div>
+                  </Show>
                   <button
                     id={suggestionOptionID(listID, index())}
                     type="button"
@@ -1929,7 +1937,8 @@ function ComposerSuggestionIcon(props: {
 
   if (props.item.kind === "session") return <Icon name="comment" class="shrink-0" />
 
-  if (props.item.kind === "agent") return <Icon name="brain" size="small" class="shrink-0 text-icon-info-active" />
+  if (props.item.kind === "agent" || props.item.kind === "installed-agent")
+    return <Icon name="brain" size="small" class="shrink-0 text-icon-info-active" />
 
   if (props.item.kind === "skill") return <Icon name="post-skill" class="shrink-0" />
 

@@ -14,9 +14,9 @@ import { verifyPreviewBinding } from "./script/preview-binding"
 const { FileMatcher } = createRequire(import.meta.resolve("electron-builder"))("app-builder-lib/out/fileMatcher")
 
 const channels = [
-  { channel: "dev", appId: "ai.opencode.desktop.dev", feed: "dev" },
-  { channel: "beta", appId: "ai.opencode.desktop.beta", feed: "beta" },
-  { channel: "prod", appId: "ai.opencode.desktop", feed: "latest" },
+  { channel: "dev", appId: "cn.com.rsmxm.rongdaai.dev", scheme: "rongdaai-dev", productName: "RDAI Dev" },
+  { channel: "beta", appId: "cn.com.rsmxm.rongdaai.beta", scheme: "rongdaai-beta", productName: "RDAI Beta" },
+  { channel: "prod", appId: "cn.com.rsmxm.rongdaai", scheme: "rongdaai", productName: "RDAI" },
 ] as const
 
 function load(channel: string, target?: string): Configuration {
@@ -48,16 +48,13 @@ function trimFilter(dir: string, config: Configuration) {
   ]).createFilter()
 }
 
-test.each(channels)("channel identity for $channel", ({ channel, appId, feed }) => {
+test.each(channels)("channel identity for $channel", ({ channel, appId, scheme, productName }) => {
   const config = load(channel)
   expect(config.appId).toBe(appId)
-  // Every published channel updates from its own feed on the update service, one byte range per request.
-  expect(config.publish).toEqual({
-    provider: "generic",
-    url: `https://opencode.ai/update/api/${feed}/desktop/opencode/`,
-    channel: "latest",
-    useMultipleRangeRequest: false,
-  })
+  expect(config.productName).toBe(productName)
+  expect(config.protocols).toEqual({ name: productName, schemes: [scheme] })
+  // No RDAI update service is configured yet, so builds ship without an update feed.
+  expect(config.publish).toBeUndefined()
   expect(config.extraMetadata?.desktopName).toBe(`${appId}.desktop`)
   // The executable must never end in `.desktop`: libappimage resolves the
   // AppImage's desktop entry by globbing `*.desktop`, and an ELF matching
@@ -71,9 +68,7 @@ test.each(channels)("channel identity for $channel", ({ channel, appId, feed }) 
 
   for (const fpm of [config.deb?.fpm, config.rpm?.fpm]) {
     expect(fpm).toContainEqual(expect.stringContaining(`/usr/share/metainfo/${appId}.metainfo.xml`))
-    expect(
-      fpm?.some((entry) => entry.endsWith("opencode-desktop.desktop=/usr/share/applications/opencode-desktop.desktop")),
-    ).toBe(channel === "prod")
+    expect(fpm?.some((entry) => entry.includes("opencode-desktop.desktop"))).toBe(false)
   }
 
   // Shared Electron binaries must not ship /usr/lib/.build-id links that collide with other Electron RPMs.
@@ -96,18 +91,16 @@ test.each([
   })
 })
 
-test("legacy Linux launcher stays hidden", async () => {
-  const desktop = await Bun.file(path.join(import.meta.dirname, "resources/linux/opencode-desktop.desktop")).text()
-  expect(desktop).toContain("Exec=/opt/OpenCode/ai.opencode %U")
-  expect(desktop).toContain("Icon=ai.opencode")
-  expect(desktop).toContain("StartupWMClass=ai.opencode.desktop")
-  expect(desktop).toContain("NoDisplay=true")
+test("the upstream Linux launcher is no longer shipped", async () => {
+  expect(await Bun.file(path.join(import.meta.dirname, "resources/linux/opencode-desktop.desktop")).exists()).toBe(
+    false,
+  )
 })
 
 test.each(channels)("macOS bundle for $channel", ({ channel }) => {
   const config = load(channel)
-  expect(config.mac?.icon).toBe(channel === "prod" ? "resources/icons/icon.icon" : "resources/icons/icon.icns")
-  expect(config.dmg?.icon).toBe(channel === "prod" ? "resources/icons/icon.icns" : undefined)
+  expect(config.mac?.icon).toBe("resources/icons/icon.icns")
+  expect(config.dmg?.icon).toBe("resources/icons/icon.icns")
   // The prod override must keep the rest of the shared macOS settings.
   expect(config.mac?.target).toEqual(["dmg", "zip"])
 
@@ -119,15 +112,13 @@ test.each(channels)("macOS bundle for $channel", ({ channel }) => {
     "NSDownloadsFolderUsageDescription",
     "NSNetworkVolumesUsageDescription",
     "NSRemovableVolumesUsageDescription",
-  ])
-    expect(config.mac?.extendInfo?.[key], key).toMatch(/\S/)
-})
+  ]) {
+    const value = String(config.mac?.extendInfo?.[key] ?? "")
 
-test("the production Icon Composer package references its bundled artwork", async () => {
-  const icon = await Bun.file(path.join(import.meta.dirname, "icons/prod/icon.icon/icon.json")).json()
-  expect(icon["supported-platforms"]).toEqual({ squares: ["macOS"] })
-  const image = icon.groups[0].layers[0]["image-name"]
-  expect(await Bun.file(path.join(import.meta.dirname, "icons/prod/icon.icon/Assets", image)).exists()).toBe(true)
+    expect(value, key).toMatch(/\S/)
+    expect(value, key).toContain("RDAI")
+    expect(value, key).not.toContain("{{product}}")
+  }
 })
 
 test("shared packaging defaults", async () => {
@@ -216,39 +207,48 @@ test("trims external dependencies without excluding runtime files", () => {
 
 // The loader finds its binding beside it or, as an isolated install may lay it out, nested under it.
 test.each([
-  ["darwin", "arm64", "darwin-arm64", "beside"], ["darwin", "x64", "darwin-x64", "beside"],
-  ["win32", "arm64", "win32-arm64-msvc", "beside"], ["win32", "x64", "win32-x64-msvc", "beside"],
-  ["win32", "x64", "win32-x64-msvc", "nested"], ["darwin", "arm64", "darwin-arm64", "nested"],
-] as const)("packaging %s/%s requires its unpacked preview addon, %s the loader", async (platform, arch, binding, layout) => {
-  const resources = await realpath(await mkdtemp(path.join(os.tmpdir(), "preview-pack-")))
-  const modules = path.join(resources, "app.asar.unpacked/node_modules")
-  const name = `@yuuang/ffi-rs-${binding}`
-  const pkg = path.join(layout === "nested" ? path.join(modules, "ffi-rs/node_modules") : modules, name)
-  const addon = `ffi-rs.${binding}.node`
+  ["darwin", "arm64", "darwin-arm64", "beside"],
+  ["darwin", "x64", "darwin-x64", "beside"],
+  ["win32", "arm64", "win32-arm64-msvc", "beside"],
+  ["win32", "x64", "win32-x64-msvc", "beside"],
+  ["win32", "x64", "win32-x64-msvc", "nested"],
+  ["darwin", "arm64", "darwin-arm64", "nested"],
+] as const)(
+  "packaging %s/%s requires its unpacked preview addon, %s the loader",
+  async (platform, arch, binding, layout) => {
+    const resources = await realpath(await mkdtemp(path.join(os.tmpdir(), "preview-pack-")))
+    const modules = path.join(resources, "app.asar.unpacked/node_modules")
+    const name = `@yuuang/ffi-rs-${binding}`
+    const pkg = path.join(layout === "nested" ? path.join(modules, "ffi-rs/node_modules") : modules, name)
+    const addon = `ffi-rs.${binding}.node`
 
-  try {
-    await Bun.write(path.join(modules, "ffi-rs/package.json"), JSON.stringify({ main: "index.js", optionalDependencies: { [name]: "1.3.7" } }))
-    await Bun.write(path.join(modules, "ffi-rs/index.js"), "module.exports = {}")
-    await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
-
-    if (platform === process.platform && arch === process.arch) {
-      const source = createRequire(import.meta.resolve("ffi-rs")).resolve(name)
-      await cp(source, path.join(pkg, addon))
-      await verifyPreviewBinding(resources, platform, arch)
-      // A binding of another version than the loader declares is not the one it was built against.
-      await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.2" }))
-      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+    try {
+      await Bun.write(
+        path.join(modules, "ffi-rs/package.json"),
+        JSON.stringify({ main: "index.js", optionalDependencies: { [name]: "1.3.7" } }),
+      )
+      await Bun.write(path.join(modules, "ffi-rs/index.js"), "module.exports = {}")
       await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
-      await rm(path.join(pkg, addon))
-    }
 
-    await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
-    await Bun.write(path.join(pkg, addon), "not a native library")
-    await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
-  } finally {
-    await rm(resources, { recursive: true, force: true })
-  }
-})
+      if (platform === process.platform && arch === process.arch) {
+        const source = createRequire(import.meta.resolve("ffi-rs")).resolve(name)
+        await cp(source, path.join(pkg, addon))
+        await verifyPreviewBinding(resources, platform, arch)
+        // A binding of another version than the loader declares is not the one it was built against.
+        await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.2" }))
+        await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+        await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
+        await rm(path.join(pkg, addon))
+      }
+
+      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+      await Bun.write(path.join(pkg, addon), "not a native library")
+      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+    } finally {
+      await rm(resources, { recursive: true, force: true })
+    }
+  },
+)
 
 // Linux names an open file through /proc, so a Linux package loads no binding and needs none.
 test.each(["arm64", "x64"] as const)("packaging linux/%s needs no preview addon", async (arch) => {
