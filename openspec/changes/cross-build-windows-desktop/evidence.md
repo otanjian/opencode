@@ -52,7 +52,3 @@ The user subsequently authorized committing and pushing the complete desktop pac
 | `git diff --check` | Exit 0. |
 
 The independent reviewer rechecked all tracked changes, the added copy tests and both change directories. The source matched the previously reviewed implementation; no new defect, unrelated scope or evidence mismatch was found. The repository's pre-push hook still runs the full `bun run check`. Remote CI is independently required before merge; these local results are not reported as remote CI success.
-
-## Gitea workflow candidate
-
-The main agent approved the Gitea-specific candidate after review; the independent reviewer found no blocking issue. Bun's YAML parser and `bash -n` validated the workflow and all 8 run blocks. The real base-selection block passed six temporary-Git-repository scenarios: PR/push with valid bases, manual trigger and zero-before push succeeded; empty and missing-object PR bases failed. Turbo's real affected dry run selected only `@opencode/desktop#test`, with `--force` ensuring execution. No Turbo global dependency or branch-protection change was made. The fixed-SHA actions use full URLs supported by Gitea; custom Bun URLs suppress the alternate version-file input. Real remote CI success remains pending task 3.2.
