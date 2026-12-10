@@ -12,5 +12,3 @@
 
 - [x] 3.1 Add the native Gitea check and its scope documentation; statically validate YAML, Bash blocks and affected/base behavior; obtain independent review and main-agent candidate approval before committing.
 - [ ] 3.2 Push the reviewed workflow to the existing PR and verify a successful actual Gitea run for its final head, recording any platform or baseline failures without bypassing checks.
-
-Final remote evidence and the merge gate are tracked in [PR #2](https://rd.rsmxm.com.cn/Gitea/rsmai/rsmagent-desktop/pulls/2); this source checkbox is not a remote CI status and is not updated with a commit solely to restart CI.
