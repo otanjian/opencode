@@ -517,6 +517,26 @@ describe("enterprise account broker", () => {
     expect(broker.logout()).toMatchObject({ phase: "signed-out", account: null })
   })
 
+  test("keeps login and model sync available when enterprise settings are explicitly disabled", async () => {
+    process.env.OPENCODE_FLAGS = "rsm_desktop,-rsm_desktop"
+    const applied: (RsmModel.Managed | null)[] = []
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      modelSync: true,
+      modelConfig: (config) => applied.push(config),
+    })
+
+    agent.model = () => json({ status: "success", data: managed })
+
+    expect(broker.status()).toMatchObject({ enabled: false, modelSync: true, phase: "signed-out" })
+    broker.login()
+    await waitFor(() => (broker.status().model.status === "ready" ? true : undefined))
+    expect(broker.status()).toMatchObject({ enabled: false, phase: "signed-in", account: { username: "member" } })
+    expect(applied).toEqual([managed])
+    expect(broker.logout()).toMatchObject({ enabled: false, phase: "signed-out", account: null })
+    expect(applied.at(-1)).toBeNull()
+  })
+
   test("keeps waiting when the redirect state does not match", async () => {
     let wrongStateStatus = 0
 

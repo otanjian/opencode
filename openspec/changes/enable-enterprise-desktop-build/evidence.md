@@ -51,3 +51,16 @@ Task 2.3 is complete for the Mac ARM64 artifact. During a subsequent read-only C
 ## Pre-PR verification
 
 The user subsequently authorized committing and pushing the complete desktop packaging work and opening a PR to `rdai`. The fetched `origin/rdai` remained `fcf451f826680d3f1105ac1d1fa7d945aa17898a`, matching the clean-start base. Final affected tests, the official desktop TypeScript compiler, changed-file lint against this explicit base, both strict OpenSpec validations and independent review passed; exact commands and results are recorded in [the companion packaging change](../cross-build-windows-desktop/evidence.md#pre-pr-verification). Remote CI remains a separate requirement before merge.
+
+
+## Final integration with the updated target branch
+
+The target branch advanced to `76831e2ecf859b5e24bb9a462f354e6475627bd6` before merge. It independently provides desktop sign-in and account access and separates managed model synchronization from optional enterprise settings. The merge preserves that behavior: `initialState()` remains argument-free, `modelSync` remains independent, and the compiled default only feeds the broker's `enabled` field. An explicit negative flag still overrides the default.
+
+The original package/GUI observations above describe the earlier source and artifacts; they are not an acceptance run of this merged source. The original missing-login problem is now addressed by the target branch's independent login behavior. This change's remaining build option enables optional enterprise settings. The active proposal, design, README and delta reflect that scope; the duplicated login-gate MODIFIED block was removed because this PR no longer changes the target branch's login state machine.
+
+A new regression supplements the preserved implementation: with `OPENCODE_FLAGS=rsm_desktop,-rsm_desktop`, enterprise settings stay disabled while the real local fake-server exchange, model synchronization and logout cleanup succeed. This is post-merge regression coverage, not a claimed new RED-to-GREEN implementation. The full affected suite passes **118 tests / 0 failures**, with 650 assertions across 8 files. Official desktop `tsc -b`, changed-file lint, both strict OpenSpec checks and the full root `bun run check` pass; the latter executed all **40 typecheck tasks**, with no cache hits. Initial lint reported two spacing issues in the new test and strict validation rejected a renamed historical gate scenario; spacing was corrected and the unrelated gate block was removed before the passing reruns.
+
+The parent `root` agent independently reviewed the final runtime differences against `76831e2ecf`; `implement_test_download_mode` independently reviewed the conflict resolution, added test and active documentation. Neither found a blocking defect. No current merged-source package was rebuilt during this integration.
+
+The user subsequently directed us to use only existing repository CI and accepted that desktop CI has no available matching runner. Both new CI commits were reverted with ordinary commits; no runner was registered and no existing workflow or branch-protection setting changed. This supersedes the earlier remote-CI-before-merge requirement. Existing upstream CI is unexecuted; the local results above are not represented as remote CI success.

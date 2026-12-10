@@ -52,3 +52,10 @@ The user subsequently authorized committing and pushing the complete desktop pac
 | `git diff --check` | Exit 0. |
 
 The independent reviewer rechecked all tracked changes, the added copy tests and both change directories. The source matched the previously reviewed implementation; no new defect, unrelated scope or evidence mismatch was found. The repository's pre-push hook still runs the full `bun run check`. Remote CI is independently required before merge; these local results are not reported as remote CI success.
+
+
+## Final target-branch synchronization
+
+Merged `origin/rdai` at `76831e2ecf859b5e24bb9a462f354e6475627bd6` without rewriting branch history. The packaging helper and its tests are unchanged by this merge. Final affected tests pass **118/118**, official desktop TypeScript checking passes, changed-file lint passes, and root `bun run check` passes all **40** typecheck tasks with no cache hits. Both active changes pass strict OpenSpec validation. The parent independently reviewed the final runtime diff and the separate reviewer checked the merge integration.
+
+The user requested retaining only existing CI and accepted unavailable desktop CI. The two added CI commits were reverted normally, including `.gitea` files, package-level Turbo configuration and their documentation. There is no CI-path difference against the synchronized base. No runner was registered. The earlier requirement for remote CI success is superseded by this explicit instruction; existing upstream checks remain unexecuted and local checks are not described as remote CI.
