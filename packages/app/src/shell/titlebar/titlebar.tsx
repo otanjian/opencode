@@ -1147,7 +1147,9 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         <TitlebarItems items={titlebarItems} vertical />
                                       </div>
                                     </Show>
-                                    <SidebarAccount />
+                                    <Show when={settings.appearance.sidebarOpen()}>
+                                      <SidebarAccount />
+                                    </Show>
                                   </Portal>
                                 )}
                               </Show>

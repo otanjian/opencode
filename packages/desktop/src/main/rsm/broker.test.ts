@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { RsmModel } from "@opencode/schema/rsm-model"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -27,6 +28,7 @@ type Agent = {
   me: () => Reply
   context: (tenantId: string) => Reply
   runtime: (path: string) => Reply
+  model: () => Reply
   workbench: (tenantId: string) => Reply
   logout: () => Reply
   stop: () => void
@@ -52,6 +54,7 @@ function startAgent(): Agent {
       }),
     context: () => json({ status: "success", effective_permissions: ["project.read"], authorization_mode: "roles" }),
     runtime: () => json({ status: "error", code: "feature_unavailable" }, 503),
+    model: () => json({ status: "error", code: "not_found" }, 404),
     workbench: (tenantId) => json({ status: "success", tenant_id: tenantId, agents: [] }),
     logout: () => json({ status: "success" }),
     stop: () => server.stop(true),
@@ -77,6 +80,8 @@ function startAgent(): Agent {
       if (url.pathname === "/auth/me") return agent.me()
 
       if (url.pathname === "/auth/context") return agent.context(request.headers.get("x-tenant-id") ?? "")
+
+      if (url.pathname === "/api/desktop/runtime/model-config") return agent.model()
 
       if (url.pathname.startsWith("/api/desktop/runtime/")) return agent.runtime(url.pathname)
 
@@ -146,7 +151,7 @@ function brokerOver(
   agent: Agent,
   browser: (url: string) => void = redirectTo(agent),
   authorizeTimeoutMs?: number,
-  options: Pick<RsmBrokerOptions, "runtime" | "installations"> = {},
+  options: Partial<RsmBrokerOptions> = {},
 ) {
   const statuses: RsmStatus[] = []
 
@@ -158,6 +163,16 @@ function brokerOver(
   })
 
   return { broker, statuses }
+}
+
+const managed: RsmModel.Managed = {
+  protocol_version: 1,
+  instance_id: "instance-1",
+  user_id: "user-1",
+  tenant_id: "tenant-a",
+  provider: { id: "deepseek", name: "DeepSeek", protocol: "deepseek", base_url: "https://api.deepseek.test" },
+  model: { id: "deepseek-chat", name: "DeepSeek Chat" },
+  api_key: "sk-synthetic-model-key",
 }
 
 function setEnterpriseMode(agent: Agent) {
@@ -198,6 +213,18 @@ describe("enterprise account broker", () => {
     expect(callTo(agent, "/api/agents")?.headers.get("x-tenant-id")).toBe("tenant-a")
     expect(await broker.agentAvatar("one")).toBe("data:image/png;base64,iVBORw==")
     expect(callTo(agent, "/api/agents/one/avatar")?.headers.get("x-tenant-id")).toBe("tenant-a")
+
+    agent.workbench = () =>
+      json({
+        status: "success",
+        tenant_id: "tenant-a",
+        agents: [{ id: "one", name: "Restricted", description: "", avatar: null, tags: [], can_chat: false }],
+      })
+    expect(await broker.listWorkbench()).toEqual({
+      status: "ready",
+      agents: [{ id: "one", name: "Restricted", description: "", avatar: null, tags: [], canChat: false }],
+      installed: [],
+    })
 
     agent.workbench = () => json({ status: "success", tenant_id: "other-team", agents: [] })
     expect(await broker.listWorkbench()).toEqual({ status: "failed" })
@@ -261,6 +288,7 @@ describe("enterprise account broker", () => {
 
     const native = createDesktopRuntime({
       root: dir,
+      home: dir,
       command: async () => {
         throw new Error("Installing must not start a model service")
       },
@@ -291,7 +319,7 @@ describe("enterprise account broker", () => {
       })
 
       broker.login()
-      await waitFor(() => broker.status().permission?.status === "verified" || undefined)
+      await waitFor(() => broker.status().launchPermissions)
 
       return broker
     }
@@ -355,17 +383,29 @@ describe("enterprise account broker", () => {
       const downloads = () => callsTo(agent, "/api/desktop/runtime/agents/one/manifest").length
       const beforeLaunch = downloads()
       expect(restored.status().installed).toEqual([{ id: "one", name: "Analyst" }])
+      expect(restored.status().launchPermissions).toEqual([{ id: "one", status: "ready" }])
+      const requests = agent.calls.length
       expect(await restored.agentAction(launch)).toEqual(ready)
+      expect(agent.calls).toHaveLength(requests)
       expect(downloads()).toBe(beforeLaunch)
       reopened.db.$client.exec("UPDATE rsm_agent_install SET manifest = NULL")
       expect(restored.status().installed).toEqual([])
       expect(await restored.agentAction(launch)).toEqual(ready)
-      expect(downloads()).toBe(beforeLaunch + 1)
+      expect(downloads()).toBe(beforeLaunch)
+      expect(agent.calls).toHaveLength(requests)
       expect(restored.status().installed).toEqual([{ id: "one", name: "Analyst" }])
       manifest.manifest_revision = "rev-2"
+      restored.revalidate()
+      expect(restored.status().launchPermissions).toBeUndefined()
+      await waitFor(() => restored.status().launchPermissions)
+      expect(restored.status().launchPermissions).toEqual([{ id: "one", status: "changed" }])
       expect(await restored.agentAction(launch)).toEqual({ status: "changed" })
       agent.runtime = () => json({ status: "error", code: "distribution_forbidden" }, 403)
+      restored.revalidate()
+      await waitFor(() => restored.status().launchPermissions)
+      const deniedRequests = agent.calls.length
       expect(await restored.agentAction(launch)).toEqual({ status: "forbidden" })
+      expect(agent.calls).toHaveLength(deniedRequests)
       expect(calls).toEqual(["install:one", "launch:one", "install:one", "launch:one"])
       const saved = records.get(scope, "one")?.manifest
 
@@ -409,6 +449,8 @@ describe("enterprise account broker", () => {
         ["two", "Analyst"],
       ])
       expect(records.summaries({ ...scope, tenantId: "another" })).toEqual([])
+      restored.logout()
+      expect(restored.status().launchPermissions).toBeUndefined()
     } finally {
       restored.dispose()
       reopened.close()
@@ -462,17 +504,17 @@ describe("enterprise account broker", () => {
     expect(callTo(agent, "/auth/context")?.headers.get("x-tenant-id")).toBe("tenant-a")
   })
 
-  test("does nothing at all while the flag is off", async () => {
-    process.env.OPENCODE_FLAGS = "all"
+  test("signs in and clears the identity on logout without enterprise mode", async () => {
+    delete process.env.OPENCODE_FLAGS
     const { broker } = brokerOver(agent)
 
     expect(broker.status()).toMatchObject({ enabled: false, phase: "signed-out" })
-    expect(() => broker.login()).toThrow(RsmBrokerError)
-    expect(() => broker.login()).toThrow("disabled")
-
-    await Bun.sleep(20)
     expect(agent.calls).toEqual([])
     expect(agent.browserURLs).toEqual([])
+    broker.login()
+    await waitFor(() => broker.status().account ?? undefined)
+    expect(broker.status()).toMatchObject({ enabled: false, phase: "signed-in", account: { username: "member" } })
+    expect(broker.logout()).toMatchObject({ phase: "signed-out", account: null })
   })
 
   test("keeps waiting when the redirect state does not match", async () => {
@@ -887,5 +929,235 @@ describe("enterprise account broker", () => {
     } finally {
       other.stop()
     }
+  })
+
+  test("syncs the managed model after sign-in without exposing its key", async () => {
+    const applied: (RsmModel.Managed | null)[] = []
+    const starts: unknown[] = []
+
+    const { broker, statuses } = brokerOver(agent, redirectTo(agent), undefined, {
+      modelSync: true,
+      modelConfig: (config) => applied.push(config),
+      account: {
+        start: async (identity) => {
+          starts.push(identity)
+
+          return true
+        },
+        stop: () => {},
+        endpoint: () => ({ url: "http://127.0.0.1:40123", directory: "/Users/member/project", name: "Account workspace" }),
+      },
+    })
+
+    agent.model = () => json({ status: "success", data: managed })
+
+    broker.login()
+
+    const ready = await waitFor(() => {
+      const status = broker.status()
+
+      return status.model.status === "ready" ? status : undefined
+    })
+
+    expect(ready.model).toEqual({
+      status: "ready",
+      tenantId: "tenant-a",
+      providerId: "deepseek",
+      providerName: "DeepSeek",
+      modelId: "deepseek-chat",
+      modelName: "DeepSeek Chat",
+      protocol: "deepseek",
+    })
+    expect(callTo(agent, "/api/desktop/runtime/model-config")?.headers.get("authorization")).toBe("Bearer token-1")
+    expect(callTo(agent, "/api/desktop/runtime/model-config")?.headers.get("x-tenant-id")).toBe("tenant-a")
+    expect(applied).toEqual([managed])
+    expect(starts).toEqual([
+      { origin: agent.origin, instanceId: "instance-1", userId: "user-1", tenantId: "tenant-a" },
+    ])
+    expect(ready.runtimes).toContainEqual({
+      key: "rsm-account",
+      url: "http://127.0.0.1:40123",
+      directory: "/Users/member/project",
+      name: "Account workspace",
+    })
+    expect(JSON.stringify(statuses)).not.toContain(managed.api_key)
+    broker.dispose()
+  })
+
+  test("reads the model again after revalidation verifies the tenant", async () => {
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, { modelSync: true, modelConfig: () => {} })
+
+    agent.model = () => json({ status: "success", data: managed })
+
+    broker.login()
+    await waitFor(() => (broker.status().model.status === "ready" ? true : undefined))
+
+    broker.revalidate()
+    await waitFor(() =>
+      callsTo(agent, "/api/desktop/runtime/model-config").length === 2 &&
+      broker.status().permission?.status === "verified"
+        ? true
+        : undefined,
+    )
+
+    expect(callsTo(agent, "/api/desktop/runtime/model-config")).toHaveLength(2)
+    broker.dispose()
+  })
+
+  test("retries a refused model only through an explicit refresh", async () => {
+    const applied: (RsmModel.Managed | null)[] = []
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      modelSync: true,
+      modelConfig: (config) => applied.push(config),
+    })
+
+    agent.model = () => json({ status: "error", code: "distribution_forbidden" }, 403)
+
+    broker.login()
+
+    const failed = await waitFor(() => {
+      const status = broker.status()
+
+      return status.model.status === "failed" ? status : undefined
+    })
+
+    expect(failed.model).toMatchObject({ status: "failed", failure: { code: "model-forbidden" } })
+    expect(applied).toEqual([null])
+
+    agent.model = () => json({ status: "success", data: managed })
+    expect(broker.refreshModel()).toMatchObject({ model: { status: "loading", refresh: true } })
+
+    await waitFor(() => (broker.status().model.status === "ready" ? true : undefined))
+    expect(applied).toEqual([null, managed])
+    broker.dispose()
+  })
+
+  test("refuses a masked key or an unsupported protocol instead of installing a model", async () => {
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      modelSync: true,
+      modelConfig: () => {},
+    })
+
+    agent.model = () => json({ status: "success", data: { ...managed, api_key: "sk-****" } })
+    broker.login()
+
+    const masked = await waitFor(() => {
+      const status = broker.status()
+
+      return status.model.status === "failed" ? status : undefined
+    })
+
+    expect(masked.model).toMatchObject({ status: "failed", failure: { code: "model-invalid" } })
+
+    agent.model = () =>
+      json({
+        status: "success",
+        data: { ...managed, provider: { ...managed.provider, protocol: "custom" } },
+      })
+    broker.refreshModel()
+
+    const unsupported = await waitFor(() => {
+      const status = broker.status()
+
+      return status.model.status === "failed" && status.model.failure.code === "model-protocol-unsupported"
+        ? status
+        : undefined
+    })
+
+    expect(unsupported.model).toMatchObject({ status: "failed", failure: { code: "model-protocol-unsupported" } })
+    broker.dispose()
+  })
+
+  test("keeps the applied model through a network refresh failure and replaces it on retry", async () => {
+    const applied: (RsmModel.Managed | null)[] = []
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      modelSync: true,
+      modelConfig: (config) => applied.push(config),
+    })
+
+    agent.model = () => json({ status: "success", data: managed })
+
+    broker.login()
+    await waitFor(() => (broker.status().model.status === "ready" ? true : undefined))
+
+    agent.model = () => json({ status: "error" }, 500)
+    broker.refreshModel()
+
+    const failed = await waitFor(() => {
+      const status = broker.status()
+
+      return status.model.status === "failed" ? status : undefined
+    })
+
+    expect(failed.model).toMatchObject({
+      status: "failed",
+      providerName: "DeepSeek",
+      modelName: "DeepSeek Chat",
+      failure: { code: "model-network" },
+    })
+    expect(applied).toEqual([managed])
+
+    agent.model = () => json({ status: "success", data: { ...managed, api_key: "sk-next-synthetic-key" } })
+    broker.refreshModel()
+
+    const refreshed = await waitFor(() => {
+      const status = broker.status()
+
+      return status.model.status === "ready" ? status : undefined
+    })
+
+    expect(refreshed.model).toMatchObject({ status: "ready", modelId: "deepseek-chat" })
+    expect(applied.map((config) => config?.api_key)).toEqual([managed.api_key, "sk-next-synthetic-key"])
+    broker.dispose()
+  })
+
+  test("releases the model when a late answer arrives after logout", async () => {
+    const applied: (RsmModel.Managed | null)[] = []
+    let stopped = 0
+    const pending = deferred<Reply>()
+    const requested = deferred<boolean>()
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      modelSync: true,
+      modelConfig: (config) => applied.push(config),
+      account: {
+        start: async () => true,
+        stop: () => {
+          stopped++
+        },
+        endpoint: () => undefined,
+      },
+    })
+
+    agent.model = () => {
+      requested.resolve(true)
+
+      return pending.promise
+    }
+
+    broker.login()
+    await requested.promise
+    broker.logout()
+    pending.resolve(json({ status: "success", data: managed }))
+    await Bun.sleep(20)
+
+    expect(applied).toEqual([null])
+    expect(stopped).toBeGreaterThan(0)
+    expect(broker.status()).toMatchObject({ phase: "signed-out", model: { status: "idle" } })
+    broker.dispose()
+  })
+
+  test("refuses a refresh when model sync is off and never asks the server", async () => {
+    const { broker } = brokerOver(agent)
+
+    broker.login()
+    await waitFor(() => (broker.status().permission?.status === "verified" ? true : undefined))
+
+    expect(() => broker.refreshModel()).toThrow(RsmBrokerError)
+    expect(callTo(agent, "/api/desktop/runtime/model-config")).toBeUndefined()
+    expect(broker.status()).toMatchObject({ modelSync: false, model: { status: "idle" } })
+    broker.dispose()
   })
 })

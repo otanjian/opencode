@@ -1,6 +1,9 @@
+import { RsmModel } from "@opencode/schema/rsm-model"
 import type {
   RsmAccount,
   RsmFailure,
+  RsmModelFailure,
+  RsmModelStatus,
   RsmPermission,
   RsmStatus,
   RsmTenant,
@@ -14,8 +17,6 @@ import type {
  * lives inside the `authorizing` and `signed-in` variants and is removed from every snapshot the renderer sees.
  */
 export type State =
-  /** `rsm_desktop` was not enabled: no enterprise request is made and the account entry stays hidden. */
-  | { readonly status: "disabled"; readonly attempt: number }
   | {
       readonly status: "signed-out"
       readonly attempt: number
@@ -37,6 +38,10 @@ export type State =
       readonly tenants: readonly RsmTenant[]
       readonly tenantId: string | null
       readonly permission: Permission
+      /** The managed default model for this identity; the key inside stays in this process. */
+      readonly model: Model
+      /** Monotonic id of the last model read, separate from the account attempt it must not disturb. */
+      readonly modelAttempt: number
       /** The last account read failed without ending the session (network, 503 or a malformed answer). */
       readonly failure?: RsmFailure
     }
@@ -52,6 +57,28 @@ export type Permission =
       readonly authorizationMode: string | null
     }
   | { readonly status: "failed"; readonly tenantId: string; readonly failure: RsmFailure }
+
+/**
+ * The managed model phase inside a signed-in account.
+ *
+ * A successful snapshot is kept through a retry so the last usable model stays selectable while the answer is
+ * re-fetched. `previous` is only ever the snapshot of the same tenant.
+ */
+export type Model =
+  | { readonly status: "idle" }
+  | {
+      readonly status: "loading"
+      readonly tenantId: string
+      readonly refresh: boolean
+      readonly previous?: RsmModel.Managed
+    }
+  | { readonly status: "ready"; readonly tenantId: string; readonly config: RsmModel.Managed }
+  | {
+      readonly status: "failed"
+      readonly tenantId: string
+      readonly failure: RsmModelFailure
+      readonly previous?: RsmModel.Managed
+    }
 
 export type Event =
   | { readonly type: "login.requested" }
@@ -80,6 +107,20 @@ export type Event =
       readonly failure: RsmFailure
     }
   | { readonly type: "revalidate.requested" }
+  | { readonly type: "model.sync-requested" }
+  | { readonly type: "model.refresh-requested" }
+  | {
+      readonly type: "model.received"
+      readonly attempt: number
+      readonly tenantId: string
+      readonly config: RsmModel.Managed
+    }
+  | {
+      readonly type: "model.failed"
+      readonly attempt: number
+      readonly tenantId: string
+      readonly failure: RsmModelFailure
+    }
   | {
       readonly type: "account.refreshed"
       readonly attempt: number
@@ -103,12 +144,16 @@ export type Command =
     }
   | { readonly type: "read-account"; readonly attempt: number; readonly token: string }
   | { readonly type: "read-permissions"; readonly attempt: number; readonly token: string; readonly tenantId: string }
+  | { readonly type: "read-model"; readonly attempt: number; readonly token: string; readonly tenantId: string }
+  | { readonly type: "cancel-model" }
+  | { readonly type: "apply-model"; readonly config: RsmModel.Managed }
+  | { readonly type: "clear-model" }
   | { readonly type: "revoke"; readonly attempt: number; readonly token: string }
 
 export type Transition = { readonly state: State; readonly commands: readonly Command[] }
 
-export function initialState(enabled: boolean): State {
-  return enabled ? { status: "signed-out", attempt: 0 } : { status: "disabled", attempt: 0 }
+export function initialState(): State {
+  return { status: "signed-out", attempt: 0 }
 }
 
 const NONE: readonly Command[] = Object.freeze([])
@@ -118,8 +163,6 @@ function unchanged(state: State): Transition {
 }
 
 export function transition(state: State, event: Event): Transition {
-  if (state.status === "disabled") return unchanged(state)
-
   if (event.type === "login.requested") return loginRequested(state)
 
   if (event.type === "login.cancelled") return loginCancelled(state)
@@ -139,6 +182,14 @@ export function transition(state: State, event: Event): Transition {
   if (event.type === "permissions.failed") return permissionsFailed(state, event)
 
   if (event.type === "revalidate.requested") return revalidateRequested(state)
+
+  if (event.type === "model.sync-requested") return modelRequested(state, false)
+
+  if (event.type === "model.refresh-requested") return modelRequested(state, true)
+
+  if (event.type === "model.received") return modelReceived(state, event)
+
+  if (event.type === "model.failed") return modelFailed(state, event)
 
   if (event.type === "account.refreshed") return accountRefreshed(state, event)
 
@@ -209,6 +260,8 @@ function accountReceived(state: State, event: Extract<Event, { type: "account.re
       tenants,
       tenantId,
       permission,
+      model: { status: "idle" },
+      modelAttempt: 0,
     },
     commands: tenantId
       ? [{ type: "read-permissions", attempt, token: state.token, tenantId }]
@@ -235,7 +288,7 @@ function accountFailed(state: State, event: Extract<Event, { type: "account.fail
   )
     return {
       state: { status: "signed-out", attempt: state.attempt + 1, failure: event.failure },
-      commands: NONE,
+      commands: released(state.model),
     }
 
   return {
@@ -259,6 +312,7 @@ function tenantSelected(state: State, event: Extract<Event, { type: "tenant.sele
   if (state.tenantId === event.tenantId && state.permission.status !== "failed") return unchanged(state)
 
   const attempt = state.attempt + 1
+  const switched = state.tenantId !== event.tenantId
 
   return {
     state: {
@@ -267,8 +321,12 @@ function tenantSelected(state: State, event: Extract<Event, { type: "tenant.sele
       tenantId: event.tenantId,
       failure: undefined,
       permission: { status: "loading", tenantId: event.tenantId },
+      model: switched ? { status: "idle" } : state.model,
     },
-    commands: [{ type: "read-permissions", attempt, token: state.token, tenantId: event.tenantId }],
+    commands: [
+      ...(switched ? released(state.model) : NONE),
+      { type: "read-permissions", attempt, token: state.token, tenantId: event.tenantId },
+    ],
   }
 }
 
@@ -300,7 +358,10 @@ function permissionsFailed(state: State, event: Extract<Event, { type: "permissi
   if (state.permission.status !== "loading" || state.permission.tenantId !== event.tenantId) return unchanged(state)
 
   if (event.failure.code === "session-expired")
-    return { state: { status: "signed-out", attempt: state.attempt + 1, failure: event.failure }, commands: NONE }
+    return {
+      state: { status: "signed-out", attempt: state.attempt + 1, failure: event.failure },
+      commands: released(state.model),
+    }
 
   const permission = { status: "failed", tenantId: event.tenantId, failure: event.failure } as const
 
@@ -309,12 +370,16 @@ function permissionsFailed(state: State, event: Extract<Event, { type: "permissi
     const attempt = state.attempt + 1
 
     return {
-      state: { ...state, attempt, permission },
-      commands: [{ type: "read-account", attempt, token: state.token }],
+      state: { ...state, attempt, permission, model: { status: "idle" } },
+      commands: [
+        ...released(state.model),
+        { type: "read-account", attempt, token: state.token },
+      ],
     }
   }
 
-  return { state: { ...state, permission }, commands: NONE }
+  // A tenant whose permission no longer verifies must not keep an executable key, even for a transient failure.
+  return { state: { ...state, permission, model: { status: "idle" } }, commands: released(state.model) }
 }
 
 function revalidateRequested(state: State): Transition {
@@ -326,14 +391,23 @@ function revalidateRequested(state: State): Transition {
     ? { status: "loading", tenantId: state.tenantId }
     : { status: "unavailable", reason: state.tenants.length ? "no-selection" : "no-tenant" }
 
+  const model = cancelLoading(state.model)
+
   return {
-    state: { ...state, attempt, failure: undefined, permission },
-    commands: [{ type: "read-account", attempt, token: state.token }],
+    state: { ...state, attempt, failure: undefined, permission, model },
+    commands: [
+      ...(state.model.status === "loading" ? [{ type: "cancel-model" as const }] : NONE),
+      { type: "read-account", attempt, token: state.token },
+    ],
   }
 }
 
 function accountRefreshed(state: State, event: Extract<Event, { type: "account.refreshed" }>): Transition {
   if (state.status !== "signed-in" || state.attempt !== event.attempt) return unchanged(state)
+
+  // A refreshed account is still the same signed-in user in normal operation. A different identity must not inherit
+  // the previous user's executable snapshot.
+  const sameIdentity = event.account.userId === state.account.userId
 
   const tenantId =
     state.tenantId && event.tenants.some((tenant) => tenant.id === state.tenantId) ? state.tenantId : null
@@ -346,12 +420,14 @@ function accountRefreshed(state: State, event: Extract<Event, { type: "account.r
         tenants: event.tenants,
         tenantId: null,
         permission: initialStatePermission(event.account, event.tenants, null),
+        model: { status: "idle" },
       },
-      commands: NONE,
+      commands: released(state.model),
     }
 
   // A removed tenant is never queried; a kept one is verified again with the refreshed account.
   const attempt = state.attempt + 1
+  const loading = state.model.status === "loading"
 
   return {
     state: {
@@ -361,8 +437,16 @@ function accountRefreshed(state: State, event: Extract<Event, { type: "account.r
       tenants: event.tenants,
       tenantId,
       permission: { status: "loading", tenantId },
+      model: sameIdentity ? cancelLoading(state.model) : { status: "idle" },
     },
-    commands: [{ type: "read-permissions", attempt, token: state.token, tenantId }],
+    commands: [
+      ...(sameIdentity
+        ? loading
+          ? [{ type: "cancel-model" as const }]
+          : NONE
+        : released(state.model)),
+      { type: "read-permissions", attempt, token: state.token, tenantId },
+    ],
   }
 }
 
@@ -380,7 +464,7 @@ function logoutRequested(state: State): Transition {
   // Local state goes at once; the driver reports whether the server confirmed the revocation.
   return {
     state: { status: "signed-out", attempt },
-    commands: [{ type: "revoke", attempt, token: state.token }],
+    commands: [...released(state.model), { type: "revoke", attempt, token: state.token }],
   }
 }
 
@@ -404,26 +488,147 @@ function initialStatePermission(
   return { status: "unavailable", reason: tenants.length ? "no-selection" : "no-tenant" }
 }
 
-/** The renderer's view: no token, no authorization code, no verifier. */
-export function snapshot(state: State): Omit<RsmStatus, "origin"> {
-  const enabled = state.status !== "disabled"
+function modelRequested(state: State, refresh: boolean): Transition {
+  if (state.status !== "signed-in" || !state.tenantId || state.permission.status !== "verified") return unchanged(state)
 
+  const tenantId = state.tenantId
+
+  // One request per identity: a duplicate trigger joins the request already in flight. A verified tenant always reads
+  // again, so revalidation replaces a stale default while the previous snapshot stays usable until the answer arrives.
+  if (state.model.status === "loading") return unchanged(state)
+
+  if (state.model.status === "failed" && state.model.tenantId !== tenantId) return unchanged(state)
+
+  const previous = previousSnapshot(state.model)
+  const attempt = state.modelAttempt + 1
+
+  return {
+    state: { ...state, modelAttempt: attempt, model: { status: "loading", tenantId, refresh, previous } },
+    commands: [{ type: "read-model", attempt, token: state.token, tenantId }],
+  }
+}
+
+/** The same tenant's last successful snapshot, kept through a retry. */
+function previousSnapshot(model: Model): RsmModel.Managed | undefined {
+  if (model.status === "ready") return model.config
+
+  if (model.status === "failed") return model.previous
+
+  return undefined
+}
+
+function modelReceived(state: State, event: Extract<Event, { type: "model.received" }>): Transition {
+  if (state.status !== "signed-in" || state.modelAttempt !== event.attempt) return unchanged(state)
+
+  if (state.permission.status !== "verified" || state.permission.tenantId !== event.tenantId) return unchanged(state)
+
+  if (state.model.status !== "loading" || state.model.tenantId !== event.tenantId) return unchanged(state)
+
+  // A response for another account or tenant is not this identity's model; never install it.
+  if (event.config.tenant_id !== event.tenantId || event.config.user_id !== state.account.userId)
+    return {
+      state: {
+        ...state,
+        model: {
+          status: "failed",
+          tenantId: event.tenantId,
+          failure: { code: "model-invalid" },
+          previous: state.model.previous,
+        },
+      },
+      commands: state.model.previous ? NONE : [{ type: "clear-model" }],
+    }
+
+  return {
+    state: { ...state, model: { status: "ready", tenantId: event.tenantId, config: event.config } },
+    commands: [{ type: "apply-model", config: event.config }],
+  }
+}
+
+function modelFailed(state: State, event: Extract<Event, { type: "model.failed" }>): Transition {
+  if (state.status !== "signed-in" || state.modelAttempt !== event.attempt) return unchanged(state)
+
+  if (state.model.status !== "loading" || state.model.tenantId !== event.tenantId) return unchanged(state)
+
+  // A pure transport failure keeps the same tenant's last good snapshot usable; a refusal ends it.
+  const previous = event.failure.code === "model-network" ? state.model.previous : undefined
+
+  return {
+    state: { ...state, model: { status: "failed", tenantId: event.tenantId, failure: event.failure, previous } },
+    commands: previous ? NONE : [{ type: "clear-model" }],
+  }
+}
+
+/** Commands that release the executable snapshot and any request still in flight. */
+function released(model: Model): readonly Command[] {
+  if (model.status === "idle") return NONE
+
+  return model.status === "loading" ? [{ type: "cancel-model" }, { type: "clear-model" }] : [{ type: "clear-model" }]
+}
+
+/** Stops an in-flight read without discarding the same tenant's last good snapshot. */
+function cancelLoading(model: Model): Model {
+  if (model.status !== "loading") return model
+
+  if (!model.previous) return { status: "idle" }
+
+  return { status: "ready", tenantId: model.tenantId, config: model.previous }
+}
+
+function modelSnapshot(model: Model): RsmModelStatus {
+  if (model.status === "idle") return { status: "idle" }
+
+  if (model.status === "loading")
+    return model.previous
+      ? {
+          status: "loading",
+          tenantId: model.tenantId,
+          refresh: model.refresh,
+          providerName: model.previous.provider.name,
+          modelName: model.previous.model.name,
+        }
+      : { status: "loading", tenantId: model.tenantId, refresh: model.refresh }
+
+  if (model.status === "ready")
+    return {
+      status: "ready",
+      tenantId: model.tenantId,
+      providerId: model.config.provider.id,
+      providerName: model.config.provider.name,
+      modelId: model.config.model.id,
+      modelName: model.config.model.name,
+      protocol: model.config.provider.protocol,
+    }
+
+  return model.previous
+    ? {
+        status: "failed",
+        tenantId: model.tenantId,
+        failure: model.failure,
+        providerName: model.previous.provider.name,
+        modelName: model.previous.model.name,
+      }
+    : { status: "failed", tenantId: model.tenantId, failure: model.failure }
+}
+
+/** The renderer's view: no token, no authorization code, no verifier. */
+export function snapshot(state: State): Omit<RsmStatus, "origin" | "enabled" | "modelSync"> {
   const base = {
-    enabled,
     account: null,
     tenants: [],
     tenantId: null,
     permission: null,
+    model: { status: "idle" as const },
     failure: null,
     remoteLogoutUnconfirmed: false,
   }
 
-  if (state.status === "disabled" || state.status === "signed-out")
+  if (state.status === "signed-out")
     return {
       ...base,
       phase: "signed-out",
-      failure: state.status === "signed-out" ? (state.failure ?? null) : null,
-      remoteLogoutUnconfirmed: state.status === "signed-out" ? !!state.remoteLogoutUnconfirmed : false,
+      failure: state.failure ?? null,
+      remoteLogoutUnconfirmed: !!state.remoteLogoutUnconfirmed,
     }
 
   if (state.status === "authorizing")
@@ -436,6 +641,7 @@ export function snapshot(state: State): Omit<RsmStatus, "origin"> {
     tenants: [...state.tenants],
     tenantId: state.tenantId,
     permission: permissionSnapshot(state.permission),
+    model: modelSnapshot(state.model),
     failure: state.failure ?? null,
   }
 }

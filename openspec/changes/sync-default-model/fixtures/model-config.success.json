@@ -1,0 +1,30 @@
+{
+  "status": "success",
+  "data": {
+    "protocol_version": 1,
+    "instance_id": "instance-synthetic",
+    "user_id": "user-synthetic",
+    "tenant_id": "tenant-synthetic",
+    "provider": {
+      "id": "deepseek",
+      "name": "Synthetic DeepSeek",
+      "protocol": "deepseek",
+      "base_url": "https://api.deepseek.example/v1"
+    },
+    "model": {
+      "id": "deepseek-chat",
+      "name": "Synthetic DeepSeek Chat",
+      "capabilities": {
+        "tools": true,
+        "input": ["text"],
+        "output": ["text"],
+        "temperature": true
+      },
+      "limits": {
+        "context": 65536,
+        "output": 8192
+      }
+    },
+    "api_key": "sk-synthetic-desktop-model-key"
+  }
+}

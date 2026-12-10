@@ -8,10 +8,12 @@ import type { HttpClientRequest } from "effect/http"
 import { AISDKNative } from "@opencode/core/aisdk-native"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
-import { Compatibility, ID, Info, Model, VariantID } from "@opencode/core/model"
+import { Compatibility, ID, Info, Model, VariantID, type RuntimeInfo } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { Variant } from "@opencode/core/variant"
 import { ModelResolver } from "@opencode/core/model-resolver"
+import { RsmRuntime } from "@opencode/core/rsm-runtime"
+import { RsmModel } from "@opencode/schema/rsm-model"
 import { AISDK } from "@opencode/core/aisdk"
 import { Npm } from "@opencode/util/npm"
 import { withEnv } from "./fixture/env"
@@ -1866,6 +1868,105 @@ describe("ModelResolver", () => {
       expect(ModelResolver.hasPackage(model(Provider.aisdk("@ai-sdk/openai")))).toBe(true)
       expect(ModelResolver.hasPackage(model("@opencode/ai/providers/custom"))).toBe(true)
       expect(ModelResolver.hasPackage(model(undefined))).toBe(false)
+    }),
+  )
+
+  it.effect("binds the managed provider to one in-memory snapshot and refuses without it", () =>
+    Effect.gen(function* () {
+      let captured: RuntimeInfo | undefined
+      const resolverLayer = ModelResolver.layer.pipe(
+        Layer.provide(Layer.mock(Provider.Service, {
+          get: () => Effect.die("the managed selection must not consult the provider catalog"),
+        })),
+        Layer.provide(Layer.mock(Model.Service, { available: () => Effect.succeed([]) })),
+        Layer.provide(
+          Layer.mock(Integration.Service, {
+            revision: () => 0,
+            connection: {
+              active: () => Effect.die("the managed selection must not consult integrations"),
+              resolve: () => Effect.die("unused"),
+              key: () => Effect.die("unused"),
+              external: () => Effect.die("unused"),
+              activate: () => Effect.die("unused"),
+              remove: () => Effect.die("unused"),
+              status: () => Effect.die("unused"),
+            },
+            oauth: {
+              connect: () => Effect.die("unused"),
+              status: () => Effect.die("unused"),
+              complete: () => Effect.die("unused"),
+              cancel: () => Effect.die("unused"),
+            },
+            command: {
+              connect: () => Effect.die("unused"),
+              status: () => Effect.die("unused"),
+              cancel: () => Effect.die("unused"),
+            },
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(AISDK.Service, {
+            hook: {
+              sdk: () => Effect.die("unused"),
+              language: () => Effect.die("unused"),
+            },
+            model: (runtime) =>
+              Effect.sync(() => {
+                captured = runtime
+
+                return LanguageModel.make({
+                  id: "managed-test",
+                  provider: RsmModel.providerID,
+                  api: OpenAIChat.api.with({ baseURL: "https://managed.example/v1", metadataKey: "managed" }),
+                })
+              }),
+          }),
+        ),
+        Layer.provide(Layer.mock(Npm.Service, {})),
+      )
+
+      const resolver = yield* ModelResolver.Service.pipe(Effect.provide(resolverLayer))
+      const selected = Info.make({
+        // The catalog package is bundled; this test keeps the AISDK boundary visible so the credential handoff is
+        // observable without loading a provider module.
+        ...model(Provider.aisdk("@ai-sdk/openai-compatible"), {
+          providerID: Provider.ID.make(RsmModel.providerID),
+          settings: { baseURL: "https://personal.example/v1", apiKey: "personal-key" },
+        }),
+        package: Provider.aisdk("@ai-sdk/openai-compatible"),
+      })
+
+      const missing = yield* resolver.resolveModel(selected).pipe(Effect.flip)
+
+      expect(missing).toMatchObject({
+        _tag: "SessionRunnerModel.ManagedModelUnavailableError",
+        providerID: RsmModel.providerID,
+        modelID: "test-model",
+      })
+
+      const snapshot: RsmModel.Managed = {
+        protocol_version: 1,
+        instance_id: "instance-1",
+        user_id: "user-1",
+        tenant_id: "tenant-a",
+        provider: { id: "deepseek", name: "DeepSeek", protocol: "deepseek", base_url: "https://managed.example/v1" },
+        model: { id: "test-model", name: "Managed model" },
+        api_key: "sk-managed-synthetic",
+      }
+
+      RsmRuntime.setManagedModel(snapshot)
+      yield* resolver.resolveModel(selected).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            expect(captured?.settings).toMatchObject({
+              baseURL: snapshot.provider.base_url,
+              apiKey: snapshot.api_key,
+            })
+            expect(captured?.settings?.apiKey).not.toBe("personal-key")
+          }),
+        ),
+        Effect.ensuring(Effect.sync(() => RsmRuntime.setManagedModel(null))),
+      )
     }),
   )
 })

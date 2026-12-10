@@ -444,13 +444,20 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
   name: "Settings",
   gate: false,
   init: () => {
+    const platform = usePlatform().platform
+
+    const initial: Settings =
+      platform === "desktop"
+        ? { ...defaultSettings, appearance: { ...defaultSettings.appearance, tabLayout: "vertical" } }
+        : defaultSettings
+
     const [store, setStore, , ready] = persisted(
       { key: "settings.v3", sync: true },
       settingsPersistence,
-      defaultSettings,
+      initial,
     )
 
-    const prototypes = recentSessionsAvailable(usePlatform().platform, import.meta.env.VITE_OPENCODE_CHANNEL)
+    const prototypes = recentSessionsAvailable(platform, import.meta.env.VITE_OPENCODE_CHANNEL)
 
     // Fixture builds offer it too, so e2e can switch it on. It stays off until switched on.
     const navigationAvailable =
@@ -633,7 +640,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
         // The List layout always uses the sidebar, and the prototype has no Inbox, so both read as side tabs.
         tabLayout: createMemo((): TabLayout => {
-          const stored = store.appearance?.tabLayout ?? defaultSettings.appearance.tabLayout
+          const stored = store.appearance?.tabLayout ?? initial.appearance.tabLayout
           const prototype = sidebarOrganize() === "consolidated"
 
           // New navigation places itself: Tabs at the top use the titlebar row, everything else the sidebar.

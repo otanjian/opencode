@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
+import { RsmModel } from "@opencode/schema/rsm-model"
 
 /** The fixed public client id the rsmagent environment registers for this app. */
 export const rsmClientID = "rsmdesktop"
@@ -82,16 +83,91 @@ export const RsmPermission = Schema.Union([
 
 export type RsmPermission = typeof RsmPermission.Type
 
+// Why the managed default model could not be used. Authentication expiry signs the account out instead.
+export const rsmModelFailureCodes = [
+  /** The server refuses the distribution itself: the feature is off there, or this identity has no model use. */
+  "model-forbidden",
+  /** The server has no legal default model for this tenant. */
+  "model-unavailable",
+  /** The answer names a protocol this client cannot execute with a packaged adapter. */
+  "model-protocol-unsupported",
+  /** The answer is malformed or carries a masked placeholder instead of a real key. */
+  "model-invalid",
+  /** The request never reached the server or the answer did not arrive. */
+  "model-network",
+] as const
+
+export type RsmModelFailureCode = (typeof rsmModelFailureCodes)[number]
+
+export const RsmModelFailure = Schema.Struct({
+  code: Schema.Literals(rsmModelFailureCodes),
+  message: Schema.optionalKey(Schema.String),
+})
+
+export type RsmModelFailure = typeof RsmModelFailure.Type
+
+/**
+ * The managed model, as every window may know it: names and a phase, never the key.
+ *
+ * `loading` and `failed` can carry the summary of the last snapshot kept for the same tenant, because a network
+ * failure keeps the active model usable while it is retried.
+ */
+export const RsmModelStatus = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("idle") }),
+  Schema.Struct({
+    status: Schema.Literal("loading"),
+    tenantId: Schema.String,
+    refresh: Schema.Boolean,
+    providerName: Schema.optionalKey(Schema.String),
+    modelName: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("ready"),
+    tenantId: Schema.String,
+    providerId: Schema.String,
+    providerName: Schema.String,
+    modelId: Schema.String,
+    modelName: Schema.String,
+    protocol: RsmModel.Protocol,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("failed"),
+    tenantId: Schema.String,
+    failure: RsmModelFailure,
+    providerName: Schema.optionalKey(Schema.String),
+    modelName: Schema.optionalKey(Schema.String),
+  }),
+])
+
+export type RsmModelStatus = typeof RsmModelStatus.Type
+
+const rsmAgentStatuses = [
+  "ready",
+  "expired",
+  "forbidden",
+  "unavailable",
+  "runtime-missing",
+  "incompatible",
+  "model-unavailable",
+  "changed",
+  "missing",
+  "failed",
+] as const
+
 /**
  * What every window may know about the enterprise account. It carries no credential, no authorization code and no
  * PKCE verifier: the main process keeps those.
  */
 export const RsmStatus = Schema.Struct({
-  /** False while `rsm_desktop` is not explicitly enabled; the account entry stays hidden. */
+  /** Whether the optional enterprise settings are enabled. */
   enabled: Schema.Boolean,
   /** The rsmagent origin this window talks to; the sign-in screen shows and edits it. */
   origin: Schema.String,
   installed: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))),
+  /** Absent while login or tenant refresh is checking installed agents. */
+  launchPermissions: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Schema.String, status: Schema.Literals(rsmAgentStatuses) })),
+  ),
   runtimes: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -108,6 +184,10 @@ export const RsmStatus = Schema.Struct({
   tenants: Schema.Array(RsmTenant),
   tenantId: Schema.NullOr(Schema.String),
   permission: Schema.NullOr(RsmPermission),
+  /** Whether the managed default model is synced after sign-in. */
+  modelSync: Schema.Boolean,
+  /** The managed default model phase; carries no credential. */
+  model: RsmModelStatus,
   /** Why the account is not verified, or why the last verification failed. */
   failure: Schema.NullOr(RsmFailure),
   /** The user signed out, but the server did not confirm revoking the native session. */
@@ -124,6 +204,7 @@ export const RsmWorkbenchAgent = Schema.Struct({
   description: Schema.String,
   avatar: Schema.NullOr(Schema.String),
   tags: Schema.Array(Schema.String),
+  canChat: Schema.Boolean,
 })
 
 export const RsmWorkbench = Schema.Union([
@@ -194,6 +275,9 @@ export const RsmSelectTenant = Rpc.make("RsmSelectTenant", {
 
 export const RsmRevalidate = Rpc.make("RsmRevalidate", { success: RsmStatus, error: RsmError })
 
+/** Re-read the managed default model for the verified tenant, or retry after a failure. */
+export const RsmRefreshModel = Rpc.make("RsmRefreshModel", { success: RsmStatus, error: RsmError })
+
 export const RsmLogout = Rpc.make("RsmLogout", { success: RsmStatus, error: RsmError })
 
 export const RsmRpcs = RpcGroup.make(
@@ -206,5 +290,6 @@ export const RsmRpcs = RpcGroup.make(
   RsmCancelLogin,
   RsmSelectTenant,
   RsmRevalidate,
+  RsmRefreshModel,
   RsmLogout,
 )

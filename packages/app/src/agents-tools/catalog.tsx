@@ -12,10 +12,12 @@ import type {
   RsmAgentRequest,
   RsmAgentResult,
   RsmPlatform,
+  RsmStatus,
   RsmWorkbench,
   RsmWorkbenchAgent,
 } from "@/runtime/platform/rsm"
 import { createRsmAccount } from "@/runtime/rsm/account"
+import "./catalog.css"
 
 import { agentActionError, cardView, transition, type CardState } from "./machine"
 
@@ -41,7 +43,7 @@ export function AgentCatalog(props: { openDraft: OpenAgentDraft }) {
   )
 
   return (
-    <div class="mx-auto w-full max-w-[1280px] space-y-4 p-5 text-[13px] leading-[var(--line-height-base)]">
+    <div class="agent-catalog">
       <Show
         when={scope()}
         keyed
@@ -56,7 +58,14 @@ export function AgentCatalog(props: { openDraft: OpenAgentDraft }) {
       >
         {(identity) => (
           <Show when={platform.rsm}>
-            {(rsm) => <AccountCatalog rsm={rsm()} scope={identity} openDraft={props.openDraft} />}
+            {(rsm) => (
+              <AccountCatalog
+                rsm={rsm()}
+                scope={identity}
+                openDraft={props.openDraft}
+                launchPermissions={account.status()?.launchPermissions}
+              />
+            )}
           </Show>
         )}
       </Show>
@@ -64,7 +73,12 @@ export function AgentCatalog(props: { openDraft: OpenAgentDraft }) {
   )
 }
 
-function AccountCatalog(props: { rsm: RsmPlatform; scope: Scope; openDraft: OpenAgentDraft }) {
+function AccountCatalog(props: {
+  rsm: RsmPlatform
+  scope: Scope
+  openDraft: OpenAgentDraft
+  launchPermissions: RsmStatus["launchPermissions"]
+}) {
   const language = useLanguage()
 
   const [directory, { refetch }] = createResource(async (): Promise<RsmWorkbench> => {
@@ -122,15 +136,22 @@ function CatalogCards(props: {
   rsm: RsmPlatform
   scope: Scope
   openDraft: OpenAgentDraft
+  launchPermissions: RsmStatus["launchPermissions"]
 }) {
   const language = useLanguage()
-  const [view, setView] = createStore<{ query: string; filter: Filter }>({ query: "", filter: "all" })
+
+  const [view, setView] = createStore<{ query: string; filter: Filter; tag: string | undefined }>({
+    query: "",
+    filter: "all",
+    tag: undefined,
+  })
 
   const [cards, setCards] = createSignal(new Map<string, CardState>())
   const lifetime = new AbortController()
   onCleanup(() => lifetime.abort())
 
   const initial = new Set(props.installed)
+  const permissions = createMemo(() => new Map(props.launchPermissions?.map((entry) => [entry.id, entry.status])))
   const state = (id: string): CardState => cards().get(id) ?? { status: "idle", installed: initial.has(id) }
 
   const update = (id: string, event: Parameters<typeof transition>[1]) => {
@@ -144,8 +165,15 @@ function CatalogCards(props: {
   }
 
   async function activate(id: string) {
-    const card = cardView(state(id))
+    const card = cardView(state(id), permissions().get(id))
     const action = card.installed && !card.reinstall ? "launch" : "install"
+
+    if (
+      !props.launchPermissions ||
+      !props.agents.find((agent) => agent.id === id)?.canChat ||
+      (action === "launch" && permissions().get(id) !== "ready")
+    )
+      return
 
     if (!update(id, { type: "start" })) return
     const request = { ...props.scope, id, action } as const
@@ -170,26 +198,37 @@ function CatalogCards(props: {
     update(id, result.status === "ready" ? { type: "done" } : { type: "failed", reason: result.status })
   }
 
+  const tags = createMemo(() => [...new Set(props.agents.flatMap((agent) => agent.tags))])
+
   const visible = createMemo(() => {
     const query = view.query.trim().toLocaleLowerCase()
 
     return props.agents.filter(
       (agent) =>
         (view.filter === "all" || state(agent.id).installed === (view.filter === "installed")) &&
+        (!view.tag || agent.tags.includes(view.tag)) &&
         agent.name.toLocaleLowerCase().includes(query),
     )
   })
 
   return (
-    <Show when={props.agents.length} fallback={<p>{language.t("agentsTools.catalog.empty")}</p>}>
-      <div class="flex flex-wrap items-center gap-2">
+    <Show
+      when={props.agents.length}
+      fallback={<p class="agent-catalog-empty">{language.t("agentsTools.catalog.empty")}</p>}
+    >
+      <div class="agent-catalog-toolbar">
         <TextInput
           type="search"
+          appearance="large"
+          surface="layer-1"
+          class="agent-catalog-search"
           value={view.query}
           onInput={(event) => setView("query", event.currentTarget.value)}
           aria-label={language.t("agentsTools.catalog.search")}
           placeholder={language.t("agentsTools.catalog.search")}
           leadingIcon={<Icon name="magnifying-glass" size="small" />}
+          showClearButton={!!view.query}
+          onClearClick={() => setView("query", "")}
         />
         <Select
           options={[...filters]}
@@ -199,41 +238,67 @@ function CatalogCards(props: {
           aria-label={language.t("agentsTools.catalog.filter")}
         />
       </div>
-      <Show when={visible().length} fallback={<p role="status">{language.t("agentsTools.catalog.noMatches")}</p>}>
-        <ul class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-3">
+      <Show when={tags().length}>
+        <div
+          class="agent-catalog-categories"
+          role="group"
+          aria-label={language.t("agentsTools.tabs.agents")}
+          data-scrollable
+        >
+          <button type="button" aria-pressed={!view.tag} onClick={() => setView("tag", undefined)}>
+            {language.t("agentsTools.catalog.all")}
+          </button>
+          <For each={tags()}>
+            {(tag) => (
+              <button type="button" aria-pressed={view.tag === tag} onClick={() => setView("tag", tag)}>
+                {tag}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show
+        when={visible().length}
+        fallback={
+          <div class="agent-catalog-empty">
+            <Icon name="magnifying-glass" size="large" />
+            <p role="status">{language.t("agentsTools.catalog.noMatches")}</p>
+            <Button variant="ghost" onClick={() => setView({ query: "", filter: "all", tag: undefined })}>
+              {language.t("common.reset")}
+            </Button>
+          </div>
+        }
+      >
+        <ul class="agent-catalog-grid">
           <For each={visible()}>
             {(agent) => {
-              const card = () => cardView(state(agent.id))
+              const permission = () => (agent.canChat ? permissions().get(agent.id) : "forbidden")
+              const card = () => cardView(state(agent.id), permission())
 
               return (
-                <li class="relative flex min-w-0 flex-col gap-3 rounded-lg border border-v2-border-border-base p-4">
-                  <div class="flex items-center gap-2">
-                    <Show
-                      when={agent.avatar === "image"}
-                      fallback={<Avatar size="normal" fallback={agent.avatar || agent.name} />}
-                    >
-                      <UploadedAvatar agent={agent} rsm={props.rsm} />
-                    </Show>
-                    <h2 class="break-words font-medium">{agent.name || agent.id}</h2>
-                  </div>
-                  <Show when={agent.description}>
-                    <p class="line-clamp-3 text-v2-text-text-muted" title={agent.description}>
-                      {agent.description}
-                    </p>
-                  </Show>
-                  <Show when={agent.tags.length}>
-                    <div class="flex flex-wrap gap-1">
-                      <For each={agent.tags}>
-                        {(tag) => (
-                          <span class="rounded border border-v2-border-border-base px-1.5 text-xs text-v2-text-text-muted">
-                            {tag}
-                          </span>
-                        )}
-                      </For>
+                <li class="agent-card" title={agent.description || undefined}>
+                  <div class="agent-card-heading">
+                    <CatalogAvatar agent={agent} rsm={props.rsm} />
+                    <div class="agent-card-copy">
+                      <h2>{agent.name || agent.id}</h2>
+                      <Show when={agent.description}>
+                        <p class="agent-card-description">{agent.description}</p>
+                      </Show>
                     </div>
-                  </Show>
-                  <div class="mt-auto flex items-center justify-between gap-2 border-t border-v2-border-border-base pt-3">
-                    <span class="text-v2-text-text-muted">
+                  </div>
+                  <div class="agent-card-tags">
+                    <For each={agent.tags.slice(0, 3)}>{(tag) => <span title={tag}>{tag}</span>}</For>
+                    <Show when={agent.tags.length > 3}>
+                      <span class="agent-card-more-tags" title={agent.tags.slice(3).join(" · ")}>
+                        +{agent.tags.length - 3}
+                      </span>
+                    </Show>
+                  </div>
+                  <div class="agent-card-footer">
+                    <span class="agent-card-status" data-installed={card().installed}>
+                      <Show when={card().installed}>
+                        <Icon name="circle-check" size="small" />
+                      </Show>
                       {language.t(
                         card().installed ? "agentsTools.catalog.installed" : "agentsTools.catalog.notInstalled",
                       )}
@@ -241,24 +306,50 @@ function CatalogCards(props: {
                     <Show
                       when={card().installed && !card().reinstall}
                       fallback={
-                        <Button size="small" disabled={card().busy} onClick={() => void activate(agent.id)}>
+                        <Button
+                          class="agent-card-action"
+                          variant="outline"
+                          size="large"
+                          disabled={card().busy || !agent.canChat || !props.launchPermissions}
+                          aria-busy={card().busy}
+                          onClick={() => void activate(agent.id)}
+                        >
+                          <Show when={card().busy} fallback={<Icon name="plus" size="small" />}>
+                            <Loader />
+                          </Show>
                           {language.t(card().busy ? "agentsTools.catalog.installing" : "agentsTools.catalog.install")}
                         </Button>
                       }
                     >
-                      <button
-                        type="button"
-                        class="rounded text-v2-text-text-base after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline"
-                        disabled={card().busy}
+                      <Button
+                        class="agent-card-action agent-card-launch"
+                        variant="contrast"
+                        size="large"
+                        disabled={card().busy || permission() !== "ready"}
+                        title={
+                          card().error
+                            ? language.t(agentActionError[card().error!])
+                            : !props.launchPermissions
+                              ? language.t("agentsTools.catalog.loading")
+                              : undefined
+                        }
+                        aria-busy={card().busy}
                         aria-label={language.t("agentsTools.catalog.openAgent", { name: agent.name })}
                         onClick={() => void activate(agent.id)}
                       >
                         {language.t("agentsTools.catalog.open")}
-                      </button>
+                        <Show when={card().busy} fallback={<Icon name="arrow-right" size="small" />}>
+                          <Loader />
+                        </Show>
+                      </Button>
                     </Show>
                   </div>
                   <Show when={card().error}>
-                    {(reason) => <p role="status">{language.t(agentActionError[reason()])}</p>}
+                    {(reason) => (
+                      <p class="agent-card-error" role="status">
+                        {language.t(agentActionError[reason()])}
+                      </p>
+                    )}
                   </Show>
                 </li>
               )
@@ -270,15 +361,32 @@ function CatalogCards(props: {
   )
 }
 
-function UploadedAvatar(props: { agent: RsmWorkbenchAgent; rsm: RsmPlatform }) {
-  const [image] = createResource(() => props.rsm.agentAvatar(props.agent.id).catch(() => null))
+function CatalogAvatar(props: { agent: RsmWorkbenchAgent; rsm: RsmPlatform }) {
+  const [image] = createResource(
+    () => props.agent.avatar === "image" && props.agent.id,
+    (id) => props.rsm.agentAvatar(id).catch(() => null),
+  )
+
+  const colors = ["blue", "purple", "cyan", "green", "orange", "pink"]
+
+  const color = () =>
+    colors[Array.from(props.agent.id).reduce((sum, char) => sum + char.codePointAt(0)!, 0) % colors.length]
+
+  const fallback = () => (props.agent.avatar && props.agent.avatar !== "image" ? props.agent.avatar : props.agent.name)
 
   return (
     <Show
       when={image.state === "ready" && image.latest}
-      fallback={<Avatar size="normal" fallback={props.agent.name} />}
+      fallback={
+        <Avatar
+          class="agent-card-avatar"
+          fallback={fallback()}
+          background={`var(--v2-avatar-bg-${color()})`}
+          foreground="var(--v2-avatar-fg)"
+        />
+      }
     >
-      {(src) => <Avatar size="normal" fallback={props.agent.name} src={src()} />}
+      {(src) => <Avatar class="agent-card-avatar" fallback={fallback()} src={src()} />}
     </Show>
   )
 }

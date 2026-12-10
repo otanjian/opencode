@@ -186,7 +186,7 @@ type PlatformBase = {
   /** GUI plugin bridge to the main-process plugin host (desktop only). */
   plugins?: Bridge
 
-  /** The enterprise account behind the local server (desktop only, and only while `rsm_desktop` is on). */
+  /** Desktop account sign-in and tenant-scoped services. */
   rsm?: RsmPlatform
 }
 

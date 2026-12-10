@@ -111,6 +111,7 @@ export const api: ElectronAPI = {
     cancelLogin: () => invoke("RsmCancelLogin"),
     selectTenant: (tenantId) => invoke("RsmSelectTenant", { tenantId }),
     revalidate: () => invoke("RsmRevalidate"),
+    refreshModel: () => invoke("RsmRefreshModel"),
     logout: () => invoke("RsmLogout"),
     onChanged: (callback) => listen("RsmStatusChanged", (event) => callback(event.status)),
   },

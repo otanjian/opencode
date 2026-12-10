@@ -19,6 +19,8 @@ import { Capabilities, Compatibility, ID, Info, Model, Ref, VariantID } from "./
 import type { RuntimeInfo } from "./model.js"
 import { Npm } from "@opencode/util/npm"
 import { Provider } from "./provider.js"
+import { RsmModel } from "@opencode/schema/rsm-model"
+import { RsmRuntime } from "./rsm-runtime.js"
 
 export class VariantUnavailableError extends Schema.TaggedError<VariantUnavailableError>()(
   "SessionRunnerModel.VariantUnavailableError",
@@ -106,6 +108,20 @@ export class UnsupportedCompactionError extends Schema.TaggedError<UnsupportedCo
   }
 }
 
+/** A managed model was selected without an active snapshot, or the snapshot no longer carries that model. */
+export class ManagedModelUnavailableError extends Schema.TaggedError<ManagedModelUnavailableError>()(
+  "SessionRunnerModel.ManagedModelUnavailableError",
+  {
+    providerID: Provider.ID,
+    modelID: ID,
+    detail: Schema.String,
+  },
+) {
+  override get message() {
+    return `Cannot initialize ${this.providerID}/${this.modelID}: ${this.detail}`
+  }
+}
+
 export type Error =
   | VariantUnavailableError
   | UnsupportedPackageError
@@ -113,6 +129,7 @@ export type Error =
   | ModelInitializationError
   | UnresolvedProviderVariablesError
   | UnsupportedCompactionError
+  | ManagedModelUnavailableError
   | Integration.AuthorizationError
 
 export interface Resolved {
@@ -142,6 +159,7 @@ export type MediaError =
   | ModelConfigurationError
   | ModelInitializationError
   | UnresolvedProviderVariablesError
+  | ManagedModelUnavailableError
   | Integration.AuthorizationError
 
 export interface Interface {
@@ -524,12 +542,47 @@ export const layer = Layer.effect(
       loadAISDK: (model) => aisdk.model(model),
     }
     const prepare = Effect.fn("ModelResolver.prepare")(function* (selected: Info, variant?: VariantID) {
+      const selectedVariant = yield* withVariant(selected, variant)
+
+      // The managed default model reads one in-memory snapshot for its endpoint and key, so a refresh never pairs a
+      // new key with an old endpoint. An inactive snapshot fails instead of falling back to an anonymous call.
+      if (selected.providerID === RsmModel.providerID) {
+        const config = RsmRuntime.managedModel()
+
+        if (!config)
+          return yield* Effect.fail(
+            new ManagedModelUnavailableError({
+              providerID: selected.providerID,
+              modelID: selected.id,
+              detail: "the managed model credential is not active",
+            }),
+          )
+
+        if (config.model.id !== selected.id)
+          return yield* Effect.fail(
+            new ManagedModelUnavailableError({
+              providerID: selected.providerID,
+              modelID: selected.id,
+              detail: "the managed model changed while it was selected",
+            }),
+          )
+
+        const runtimeInfo: RuntimeInfo = {
+          ...selectedVariant,
+          settings: {
+            ...Provider.mergeOverlay(undefined, Provider.modelSettings(selectedVariant.settings)),
+            baseURL: config.provider.base_url,
+          },
+        }
+
+        return { provider: undefined, credential: { type: "key" as const, key: config.api_key }, runtimeInfo }
+      }
+
       const provider = yield* providers.get(selected.providerID)
       const connection = yield* integrations.connection.active(
         provider?.integrationID ?? Integration.ID.make(selected.providerID),
       )
       const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
-      const selectedVariant = yield* withVariant(selected, variant)
       const runtimeInfo: RuntimeInfo = {
         ...selectedVariant,
         settings: Provider.mergeOverlay(provider?.settings, Provider.modelSettings(selectedVariant.settings)),

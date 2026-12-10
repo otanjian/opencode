@@ -1,7 +1,15 @@
 import { RsmIntent } from "@opencode/schema/rsm-runtime"
+import { RsmModel } from "@opencode/schema/rsm-model"
 import { createHash, randomBytes } from "node:crypto"
 import { Option, Schema } from "effect"
-import type { RsmAgentRequest, RsmAgentResult, RsmAccount, RsmFailure, RsmTenant } from "../../shared/ipc-rpc/rsm"
+import type {
+  RsmAgentRequest,
+  RsmAgentResult,
+  RsmAccount,
+  RsmFailure,
+  RsmModelFailure,
+  RsmTenant,
+} from "../../shared/ipc-rpc/rsm"
 import { RsmWorkbenchAgent, type RsmWorkbench } from "../../shared/ipc-rpc/rsm"
 
 /**
@@ -60,6 +68,7 @@ const decodeWorkbench = Schema.decodeUnknownOption(
     agents: Schema.Array(
       RsmWorkbenchAgent.mapFields((fields) => ({
         ...fields,
+        canChat: Schema.optionalKey(Schema.Boolean),
         // Only the workbench projection carries this flag. The management snapshot is a different response.
         can_chat: Schema.Boolean,
       })),
@@ -86,7 +95,17 @@ export async function readWorkbench(origin: string, token: string, tenant: strin
 
   if (!data || data.tenant_id !== tenant) return { status: "failed" }
 
-  return { status: "ready", agents: data.agents }
+  return {
+    status: "ready",
+    agents: data.agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      description: agent.description,
+      avatar: agent.avatar,
+      tags: agent.tags,
+      canChat: agent.can_chat,
+    })),
+  }
 }
 
 const decodeBootstrap = Schema.decodeUnknownOption(
@@ -338,7 +357,15 @@ export function authorizeURL(input: {
   return `${input.origin}/auth/desktop/authorize?${parameters.toString()}`
 }
 
-type RequestOptions = { method: "GET" | "POST"; token?: string; tenant?: string; body?: unknown; signal?: AbortSignal }
+type RequestOptions = {
+  method: "GET" | "POST"
+  token?: string
+  tenant?: string
+  body?: unknown
+  signal?: AbortSignal
+  /** Sensitive reads opt out of HTTP caching at every hop. */
+  cache?: RequestCache
+}
 
 async function request(origin: string, path: string, init: RequestOptions): Promise<Reply> {
   const res = await requestResponse(origin, path, init)
@@ -383,6 +410,7 @@ async function requestResponse(origin: string, path: string, init: RequestOption
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+    cache: init.cache,
     // A credentialed redirect is refused outright: the Bearer must never be replayed to a host the answer chooses.
     redirect: "error",
   })
@@ -535,6 +563,87 @@ export async function readPermissions(input: {
   }
 }
 
+/** The desktop default-model contract, decoded loosely first so a version or protocol mismatch is named exactly. */
+const ModelConfigResponse = Schema.Struct({
+  status: Schema.Literal("success"),
+  data: Schema.Struct({
+    protocol_version: Schema.Number,
+    instance_id: Schema.NonEmptyString,
+    user_id: Schema.NonEmptyString,
+    tenant_id: Schema.NonEmptyString,
+    provider: Schema.Struct({
+      id: Schema.NonEmptyString,
+      name: Schema.String,
+      protocol: Schema.String,
+      base_url: Schema.NonEmptyString,
+    }),
+    model: Schema.Struct({
+      id: Schema.NonEmptyString,
+      name: Schema.String,
+      capabilities: RsmModel.Capabilities.pipe(Schema.optional),
+      limits: RsmModel.Limits.pipe(Schema.optional),
+    }),
+    // The schema check below rejects masked placeholders; this field is never logged or returned further.
+    api_key: Schema.String,
+  }),
+})
+
+const decodeModelConfig = Schema.decodeUnknownOption(ModelConfigResponse)
+
+export type ModelConfigResult =
+  | { readonly status: "ready"; readonly config: RsmModel.Managed }
+  | { readonly status: "expired" }
+  | { readonly status: "failed"; readonly failure: RsmModelFailure }
+
+export async function readModelConfig(input: {
+  readonly origin: string
+  readonly token: string
+  readonly tenantId: string
+  readonly signal?: AbortSignal
+}): Promise<ModelConfigResult> {
+  // The body is a credential, so it must not be stored by any HTTP cache between here and the server.
+  const reply = await requestOrFailure(
+    input.origin,
+    "/api/desktop/runtime/model-config",
+    { method: "GET", token: input.token, tenant: input.tenantId, cache: "no-store" },
+    input.signal,
+  )
+
+  if (!reply.ok) return { status: "failed", failure: { code: "model-network" } }
+
+  const response = reply.value
+
+  if (response.status === 401) return { status: "expired" }
+
+  // A 403 is the server's explicit refusal to distribute a key, not a transport failure that may keep the old one.
+  if (response.status === 403) return { status: "failed", failure: { code: "model-forbidden" } }
+
+  if (response.status === 404) return { status: "failed", failure: { code: "model-unavailable" } }
+
+  if (response.status >= 500) return { status: "failed", failure: { code: "model-network" } }
+
+  if (response.status !== 200) return { status: "failed", failure: { code: "model-invalid" } }
+
+  const answer = decode(response, decodeModelConfig)
+
+  if (!answer) return { status: "failed", failure: { code: "model-invalid" } }
+
+  const config = answer.data
+
+  if (config.protocol_version !== 1 || config.tenant_id !== input.tenantId)
+    return { status: "failed", failure: { code: "model-invalid" } }
+
+  if (!Schema.is(RsmModel.Protocol)(config.provider.protocol))
+    return { status: "failed", failure: { code: "model-protocol-unsupported" } }
+
+  // The final decode enforces the non-empty, non-placeholder key and the identity fields together.
+  const decoded = Schema.decodeUnknownOption(RsmModel.Managed)(config)
+
+  if (Option.isNone(decoded)) return { status: "failed", failure: { code: "model-invalid" } }
+
+  return { status: "ready", config: decoded.value }
+}
+
 /** Revoke the native session on the server that issued it. Only a confirmed answer counts as revoked. */
 export async function revokeSession(input: {
   readonly origin: string
@@ -561,7 +670,7 @@ export async function revokeSession(input: {
 async function requestOrFailure(
   origin: string,
   path: string,
-  init: { method: "GET" | "POST"; token?: string; tenant?: string; body?: unknown },
+  init: { method: "GET" | "POST"; token?: string; tenant?: string; body?: unknown; cache?: RequestCache },
   signal?: AbortSignal,
 ): Promise<{ readonly ok: true; readonly value: Reply } | { readonly ok: false; readonly failure: RsmFailure }> {
   try {

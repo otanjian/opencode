@@ -29,6 +29,7 @@ export const rsmHandlers = RsmRpcs.toLayer(
       RsmCancelLogin: () => run(() => rsm.cancelLogin()),
       RsmSelectTenant: ({ tenantId }) => run(() => rsm.selectTenant(tenantId)),
       RsmRevalidate: () => run(() => rsm.revalidate()),
+      RsmRefreshModel: () => run(() => rsm.refreshModel()),
       RsmLogout: () => run(() => rsm.logout()),
     })
   }),

@@ -6,8 +6,7 @@ export const enterpriseFlag = "rsm_desktop"
 /**
  * Whether the enterprise account was explicitly enabled.
  *
- * The flag is opt-in-only, so `OPENCODE_FLAGS=all` leaves it off: the account entry stays hidden and the main process
- * makes no enterprise request. A leading `-` removes it again, as in `rsm_desktop,-rsm_desktop`.
+ * Desktop sign-in is independent of the optional enterprise settings.
  */
 export function enterpriseEnabled(flags: string | undefined) {
   const tokens = (flags ?? "")
@@ -16,6 +15,36 @@ export function enterpriseEnabled(flags: string | undefined) {
     .filter(Boolean)
 
   return tokens.includes(enterpriseFlag) && !tokens.includes(`-${enterpriseFlag}`)
+}
+
+/**
+ * Whether the desktop syncs the account's managed default model.
+ *
+ * The flag follows the repository defaults: on in local and dev builds, off in releases, overridable through
+ * `OPENCODE_FLAGS` like every other flag. It is independent of `rsm_desktop`, which only reveals enterprise settings.
+ */
+export function modelSyncEnabled(env: NodeJS.ProcessEnv, channel?: string) {
+  const tokens = (env.OPENCODE_FLAGS ?? "")
+    .split(",")
+    .map((token) => token.trim())
+    .filter(Boolean)
+
+  if (tokens.includes("-rsm_model_sync")) return false
+
+  if (tokens.includes("rsm_model_sync") || tokens.includes("all")) return true
+
+  const build = channel ?? env.OPENCODE_CHANNEL ?? desktopChannel()
+
+  return build === "local" || build === "dev"
+}
+
+/** The channel electron-vite embeds in the main bundle; absent when this module runs outside the desktop build. */
+function desktopChannel(): string | undefined {
+  try {
+    return import.meta.env?.OPENCODE_CHANNEL
+  } catch {
+    return undefined
+  }
 }
 
 /**

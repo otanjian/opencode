@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { installSkill } from "./packages"
-import { createDesktopRuntime } from "./runtime"
+import { createDesktopRuntime, managedDocument } from "./runtime"
 
 function fixture(paths = ["SKILL.md", "scripts/example.txt"]) {
   const digest = (text: string) => "sha256:" + createHash("sha256").update(text).digest("hex")
@@ -103,6 +103,7 @@ test("opening a skill agent does not look up environment names or Python modules
 
   const runtime = createDesktopRuntime({
     root,
+    home: root,
     command: () => Promise.reject(reachedLauncher),
     credential: () => {},
     changed: () => {},
@@ -135,4 +136,90 @@ test("opening a skill agent does not look up environment names or Python modules
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test.each([
+  ["bash", true],
+  ["shell", true],
+  ["apply_patch", true],
+  ["enterprise_search", false],
+] as const)("required tool %s is checked against local adapters", async (tool, compatible) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rdai-local-tools-"))
+  const reachedLauncher = new Error("Reached the local session launcher")
+
+  const runtime = createDesktopRuntime({
+    root,
+    home: root,
+    command: () => Promise.reject(reachedLauncher),
+    credential: () => {},
+    changed: () => {},
+  })
+
+  try {
+    const result = runtime.activate(
+      { action: "launch", origin: "https://example.test", userId: "member", tenantId: "team", id: "example" },
+      {
+        protocol_version: 1,
+        instance_id: "instance",
+        tenant_id: "team",
+        agent_id: "example",
+        manifest_revision: "v1",
+        name: "Example",
+        description: "",
+        instructions: "Read local files",
+        model_preference: null,
+        tools: [{ tool_id: tool, execution: "local", compatibility: "supported", required: true }],
+        skills: [],
+        requirements: { tools_enumerated: true, withheld_skills: [], invalid_skills: [] },
+        compatibility: { executable: true, reason: "", unsupported: [] },
+      },
+      new AbortController().signal,
+      async () => true,
+      async () => {
+        throw new Error("unexpected skill download")
+      },
+    )
+
+    if (compatible) {
+      await expect(result).rejects.toBe(reachedLauncher)
+
+      return
+    }
+
+    expect(await result).toEqual({ status: "incompatible" })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("the managed runtime document carries the model metadata and never the key", () => {
+  const document = managedDocument({
+    protocol_version: 1,
+    instance_id: "instance-1",
+    user_id: "user-1",
+    tenant_id: "tenant-a",
+    provider: {
+      id: "deepseek",
+      name: "DeepSeek",
+      protocol: "deepseek",
+      base_url: "https://api.deepseek.example/v1",
+    },
+    model: {
+      id: "deepseek-chat",
+      name: "DeepSeek Chat",
+      capabilities: { tools: false, input: ["text", "image"], output: ["text"], temperature: false },
+      limits: { context: 65536, output: 8192 },
+    },
+    api_key: "sk-synthetic-desktop-model-key",
+  })
+
+  expect(document.model).toBe("rsm/deepseek-chat")
+  expect(document.provider.rsm.package).toBe("@opencode/ai/providers/deepseek")
+  expect(document.provider.rsm.settings).toEqual({ baseURL: "https://api.deepseek.example/v1" })
+  expect(document.provider.rsm.models["deepseek-chat"]).toEqual({
+    name: "DeepSeek Chat",
+    capabilities: { tools: false, input: ["text", "image"], output: ["text"], temperature: false },
+    limit: { context: 65536, output: 8192 },
+  })
+  expect(JSON.stringify(document)).not.toContain("sk-synthetic-desktop-model-key")
 })

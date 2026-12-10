@@ -142,6 +142,7 @@ function accountPlatform(status: RsmStatus): Platform {
       cancelLogin: respond,
       selectTenant: respond,
       revalidate: respond,
+      refreshModel: respond,
       logout: respond,
       onChanged: () => () => undefined,
     },
@@ -156,6 +157,8 @@ const accountStatus = (overrides: Partial<RsmStatus>): RsmStatus => ({
   tenants: [tenantA],
   tenantId: tenantA.id,
   permission: { status: "verified", tenantId: tenantA.id, permissions: ["project.read"], authorizationMode: "roles" },
+  modelSync: false,
+  model: { status: "idle" },
   failure: null,
   remoteLogoutUnconfirmed: false,
   ...overrides,
@@ -200,6 +203,59 @@ export const EnterpriseAccountAdmin = {
         accountStatus({
           account: { ...memberAccount, username: "admin", displayName: "Admin One", isPlatformAdmin: true },
           permission: { status: "verified", tenantId: tenantA.id, permissions: [], authorizationMode: "all" },
+        }),
+      )}
+    />
+  ),
+}
+
+/** The verified tenant is waiting for its first managed model snapshot. */
+export const EnterpriseAccountModelLoading = {
+  render: () => (
+    <SettingsLab
+      tab="account"
+      platform={accountPlatform(
+        accountStatus({
+          modelSync: true,
+          model: { status: "loading", tenantId: tenantA.id, refresh: false },
+        }),
+      )}
+    />
+  ),
+}
+
+/** The managed model is active and can be refreshed without exposing its key. */
+export const EnterpriseAccountModelReady = {
+  render: () => (
+    <SettingsLab
+      tab="account"
+      platform={accountPlatform(
+        accountStatus({
+          modelSync: true,
+          model: {
+            status: "ready",
+            tenantId: tenantA.id,
+            providerId: "deepseek",
+            providerName: "Synthetic DeepSeek",
+            modelId: "deepseek-chat",
+            modelName: "Synthetic DeepSeek Chat",
+            protocol: "deepseek",
+          },
+        }),
+      )}
+    />
+  ),
+}
+
+/** A refused distribution keeps the account signed in and offers a retry. */
+export const EnterpriseAccountModelFailed = {
+  render: () => (
+    <SettingsLab
+      tab="account"
+      platform={accountPlatform(
+        accountStatus({
+          modelSync: true,
+          model: { status: "failed", tenantId: tenantA.id, failure: { code: "model-forbidden" } },
         }),
       )}
     />

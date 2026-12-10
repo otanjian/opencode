@@ -1,41 +1,130 @@
 import { OpenCode } from "@opencode/client"
-import { RsmChildMessage, type RsmBinding, type RsmIntent } from "@opencode/schema/rsm-runtime"
+import { RsmChildMessage, RsmLocalTools, type RsmBinding, type RsmIntent } from "@opencode/schema/rsm-runtime"
+import { RsmModel } from "@opencode/schema/rsm-model"
 import { Option, Schema } from "effect"
-import { spawn } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { mkdir } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { createInterface } from "node:readline"
 import type { RsmAgentResult } from "../../shared/ipc-rpc/rsm"
 import type { RsmBrokerOptions } from "./broker"
 import { installSkill } from "./packages"
 
-const localTools = new Map(
-  Object.entries({
-    read: "read",
-    write: "write",
-    edit: "edit",
-    grep: "grep",
-    glob: "glob",
-    bash: "shell",
-    skill: "skill",
-  }),
-)
+const localTools = new Map<string, string>([
+  ...RsmLocalTools.map((name) => [name, name] as const),
+  ["bash", "shell"],
+  ["apply_patch", "patch"],
+  ["skill", "skill"],
+])
 
 const keyOf = (parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
 
 const decodeMessage = Schema.decodeUnknownOption(RsmChildMessage)
 
+export type AccountIdentity = {
+  readonly origin: string
+  readonly instanceId: string
+  readonly userId: string
+  readonly tenantId: string
+}
+
+/**
+ * The managed provider and its default model, as the non-secret half of a runtime's configuration.
+ *
+ * The key is never part of this document: it arrives over the private channel and stays in process memory. The
+ * account and enterprise services read this file, so their catalog exposes the same model the UI selects.
+ */
+export function managedDocument(config: RsmModel.Managed) {
+  const capabilities = config.model.capabilities
+
+  return {
+    $schema: "https://opencode.ai/config.json",
+    model: `${RsmModel.providerID}/${config.model.id}`,
+    provider: {
+      [RsmModel.providerID]: {
+        name: config.provider.name,
+        package: RsmModel.packages[config.provider.protocol],
+        settings: { baseURL: config.provider.base_url },
+        models: {
+          [config.model.id]: {
+            name: config.model.name,
+            capabilities: {
+              tools: capabilities?.tools ?? true,
+              input: capabilities?.input?.length ? capabilities.input : ["text"],
+              output: capabilities?.output?.length ? capabilities.output : ["text"],
+              temperature: capabilities?.temperature,
+            },
+            limit: config.model.limits,
+          },
+        },
+      },
+    },
+  }
+}
+
+/** A cleared runtime keeps a valid config document without the managed provider or default model. */
+const clearedDocument = () => ({ $schema: "https://opencode.ai/config.json" })
+
 export function createDesktopRuntime(options: {
   root: string
+  /** The real home directory a service that is not tied to an agent starts in. */
+  home: string
   command: () => Promise<readonly string[]>
   credential: (url: string, password?: string) => void
   changed: () => void
 }) {
   type Endpoint = { url: string; key: string; directory: string; name: string; agentId: string }
 
+  type Managed = {
+    config: string
+    send: (config: RsmModel.Managed | undefined) => void
+  }
+
   const endpoints = new Map<string, Endpoint>()
-  const workers = new Map<string, { ready: Promise<RsmAgentResult>; stop: () => void; revision: string }>()
+  const workers = new Map<string, { ready: Promise<RsmAgentResult>; stop: () => void; revision: string } & Managed>()
+
+  let account:
+    | ({ identity: string; stop: () => void; directory: string; url?: string; ready: Promise<boolean> } & Managed)
+    | undefined
+
+  // A sync can release the snapshot while a service is still starting; the generation makes that start a no-op.
+  let accountStart = 0
+  let starting: { identity: string; ready: Promise<boolean> } | undefined
+  let managedConfig: RsmModel.Managed | undefined
+
+  // Writes for one directory are serialized so a quick refresh cannot leave the older document on disk.
+  const writes = new Map<string, Promise<void>>()
+
+  function writeConfig(directory: string, config: RsmModel.Managed | undefined) {
+    const document = config ? managedDocument(config) : clearedDocument()
+    const body = JSON.stringify(document, null, 2)
+    const previous = writes.get(directory) ?? Promise.resolve()
+
+    const next = previous
+      .then(() => mkdir(directory, { recursive: true, mode: 0o700 }))
+      .then(() => writeFile(path.join(directory, "opencode.json"), body, { encoding: "utf8", mode: 0o600 }))
+      .catch(() => {})
+
+    writes.set(directory, next)
+
+    return next
+  }
+
+  function sendModel(child: ChildProcess, config: RsmModel.Managed | undefined) {
+    if (!child.connected) return
+    child.send({ type: "model-config", config: config ?? null }, () => {})
+  }
+
+  function apply(next: RsmModel.Managed | undefined) {
+    managedConfig = next
+
+    for (const entry of [account, ...workers.values()]) {
+      if (!entry) continue
+      void writeConfig(entry.config, next)
+      entry.send(next)
+    }
+  }
 
   const activate: NonNullable<RsmBrokerOptions["runtime"]> = async (
     request,
@@ -84,6 +173,7 @@ export function createDesktopRuntime(options: {
 
     const root = path.join(options.root, scope, server.slice(4))
     const directory = path.join(root, "workspace")
+    const config = path.join(root, "config")
     const skills: RsmBinding["skills"][number][] = []
 
     for (const skill of manifest.skills) {
@@ -113,12 +203,27 @@ export function createDesktopRuntime(options: {
 
     abort.addEventListener("abort", remove, { once: true })
 
+    // The catalog document must exist before the service reads its configuration at boot.
+    await writeConfig(config, managedConfig)
+    let childRef: ReturnType<typeof spawn> | undefined
+
     const ready = (async (): Promise<RsmAgentResult> => {
       await mkdir(directory, { recursive: true, mode: 0o700 })
       const preference = manifest.model_preference
 
+      const requested =
+        preference?.provider && preference.model
+          ? preference.provider + "/" + preference.model
+          : preference?.model
+
+      // An agent that names the managed model by its server identity inherits the local managed provider. Any other
+      // preference uses the catalog as before, so a mismatch still asks for configuration instead of borrowing a key.
       const model =
-        preference?.provider && preference.model ? preference.provider + "/" + preference.model : preference?.model
+        managedConfig &&
+        preference?.model === managedConfig.model.id &&
+        (!preference.provider || preference.provider === managedConfig.provider.id)
+          ? RsmModel.providerID + "/" + managedConfig.model.id
+          : requested
 
       const binding: RsmBinding = {
         id,
@@ -150,8 +255,8 @@ export function createDesktopRuntime(options: {
             OPENCODE_RSM_BRIDGE: "1",
             OPENCODE_CONFIG_PROJECT_DISABLE: "1",
             OPENCODE_DISABLE_CLAUDE_CODE: "1",
-            OPENCODE_CONFIG_DIR: path.join(root, "config"),
-            XDG_CONFIG_HOME: path.join(root, "config"),
+            OPENCODE_CONFIG_DIR: config,
+            XDG_CONFIG_HOME: config,
             XDG_DATA_HOME: path.join(root, "data"),
             XDG_STATE_HOME: path.join(root, "state"),
             XDG_CACHE_HOME: path.join(root, "cache"),
@@ -159,9 +264,12 @@ export function createDesktopRuntime(options: {
         },
       )
 
+      childRef = child
+
       const address = Promise.withResolvers<string>()
       const accepted = Promise.withResolvers<void>()
       const preferred = Promise.withResolvers<void>()
+      const channel = Promise.withResolvers<void>()
       void preferred.promise.catch(() => {})
 
       const onClose = () => {
@@ -188,9 +296,19 @@ export function createDesktopRuntime(options: {
         if (Option.isNone(event)) return
         const message = event.value
 
+        if (message.type === "channel-ready") {
+          // The listener is installed now; the snapshot is safe to deliver and is replayed on every spawn.
+          sendModel(child, managedConfig)
+          channel.resolve()
+
+          return
+        }
+
         if (message.type === "model-ready") return preferred.resolve()
 
         if (message.type === "bound") return accepted.resolve()
+
+        if (message.type === "model-config-applied") return
 
         const check = async (intent: RsmIntent) => {
           const allowed = !abort.aborted && (await authorize(intent).catch(() => false))
@@ -211,7 +329,7 @@ export function createDesktopRuntime(options: {
       const timer = setTimeout(kill, 45_000)
 
       try {
-        const initialized = Promise.all([address.promise, accepted.promise])
+        const initialized = Promise.all([address.promise, accepted.promise, channel.promise])
         child.send({ type: "bind", binding }, (err) => {
           if (err) kill()
         })
@@ -269,7 +387,16 @@ export function createDesktopRuntime(options: {
       }
     })()
 
-    const entry = { ready, stop, revision }
+    const entry = {
+      ready,
+      stop,
+      revision,
+      config,
+      send: (next: RsmModel.Managed | undefined) => {
+        if (childRef) sendModel(childRef, next)
+      },
+    }
+
     workers.set(id, entry)
 
     try {
@@ -284,5 +411,183 @@ export function createDesktopRuntime(options: {
     }
   }
 
-  return { activate, endpoints: () => [...endpoints.values()] }
+  function startAccount(input: AccountIdentity): Promise<boolean> {
+    const identity = keyOf([input.origin, input.instanceId, input.userId, input.tenantId])
+
+    if (account?.identity === identity) return account.ready
+
+    if (starting?.identity === identity) return starting.ready
+    stopAccount()
+
+    const ready = prepareAccount(input, identity)
+
+    starting = { identity, ready }
+
+    return ready.finally(() => {
+      if (starting?.ready === ready) starting = undefined
+    })
+  }
+
+  async function prepareAccount(input: AccountIdentity, identity: string): Promise<boolean> {
+    const generation = accountStart
+    const root = path.join(options.root, keyOf([input.origin, input.userId, input.tenantId, input.instanceId]), "account")
+    const config = path.join(root, "config")
+    const directory = options.home
+    await mkdir(root, { recursive: true, mode: 0o700 })
+    await writeConfig(config, managedConfig)
+
+    const command = await options.command()
+
+    // Logout, a tenant switch or a refusal may have released the snapshot while this start was preparing.
+    if (accountStart !== generation) {
+      void writeConfig(config, undefined)
+
+      return false
+    }
+
+    const password = randomBytes(32).toString("base64url")
+
+    const child = spawn(command[0], [...command.slice(1), "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
+      cwd: directory,
+      stdio: ["pipe", "pipe", "pipe", "ipc"],
+      serialization: "json",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        OPENCODE_PASSWORD: password,
+        OPENCODE_SERVER_PASSWORD: password,
+        OPENCODE_DB: path.join(root, "sessions.db"),
+        OPENCODE_RSM_BRIDGE: "1",
+        OPENCODE_RSM_BRIDGE_MODE: "account",
+        OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+        OPENCODE_DISABLE_CLAUDE_CODE: "1",
+        OPENCODE_CONFIG_DIR: config,
+        XDG_CONFIG_HOME: config,
+        XDG_DATA_HOME: path.join(root, "data"),
+        XDG_STATE_HOME: path.join(root, "state"),
+        XDG_CACHE_HOME: path.join(root, "cache"),
+      },
+    })
+
+    const address = Promise.withResolvers<string>()
+    const channel = Promise.withResolvers<void>()
+    const applied = Promise.withResolvers<void>()
+    const lifetime = new AbortController()
+
+    const entry: NonNullable<typeof account> = {
+      identity,
+      directory,
+      config,
+      stop: () => lifetime.abort(),
+      send: (next) => sendModel(child, next),
+      ready: Promise.resolve(false),
+    }
+
+    account = entry
+
+    const remove = () => {
+      if (entry.url) options.credential(entry.url)
+
+      if (account !== entry) return
+      account = undefined
+      options.changed()
+    }
+
+    lifetime.signal.addEventListener("abort", () => {
+      child.stdin!.end()
+      child.kill()
+      remove()
+    })
+
+    child.on("error", () => {
+      address.reject(new Error("Account service closed"))
+      channel.reject(new Error("Account service closed"))
+      applied.reject(new Error("Account service closed"))
+    })
+    child.once("exit", () => {
+      address.reject(new Error("Account service closed"))
+      channel.reject(new Error("Account service closed"))
+      applied.reject(new Error("Account service closed"))
+      remove()
+    })
+    child.stdin!.on("error", () => {})
+    child.stderr!.resume()
+    const listening = createInterface({ input: child.stdout! })
+    listening.on("line", (line) => {
+      const match = /^\{"url":"(http:\/\/127\.0\.0\.1:\d+)"\}$/.exec(line)
+
+      if (match) address.resolve(match[1])
+    })
+    child.on("message", (raw) => {
+      const event = decodeMessage(raw)
+
+      if (Option.isNone(event)) return
+      const message = event.value
+
+      if (message.type === "channel-ready") {
+        // The account service waits for this snapshot before it starts listening, so it never serves without one.
+        sendModel(child, managedConfig)
+        channel.resolve()
+
+        return
+      }
+
+      if (message.type === "model-config-applied") return applied.resolve()
+    })
+
+    const timer = setTimeout(() => {
+      address.reject(new Error("Account service timeout"))
+      channel.reject(new Error("Account service timeout"))
+      applied.reject(new Error("Account service timeout"))
+      child.kill()
+    }, 45_000)
+
+    entry.ready = (async () => {
+      try {
+        await Promise.all([channel.promise, applied.promise])
+        const url = await address.promise
+        clearTimeout(timer)
+        entry.url = url
+        options.credential(url, password)
+        options.changed()
+
+        return true
+      } catch {
+        if (account === entry) account = undefined
+        child.kill()
+        options.changed()
+
+        return false
+      } finally {
+        clearTimeout(timer)
+      }
+    })()
+
+    return entry.ready
+  }
+
+  function stopAccount() {
+    // A start still awaiting its command or config becomes a no-op instead of spawning after the release.
+    accountStart += 1
+    starting = undefined
+    account?.stop()
+  }
+
+  return {
+    activate,
+    endpoints: () => [...endpoints.values()],
+    account: {
+      start: startAccount,
+      stop: stopAccount,
+      endpoint: () =>
+        account?.url ? { url: account.url, directory: account.directory, name: "Account workspace" } : undefined,
+    },
+    setModelConfig: (config: RsmModel.Managed | null) => apply(config ?? undefined),
+    dispose: () => {
+      apply(undefined)
+      stopAccount()
+
+      for (const worker of workers.values()) worker.stop()
+    },
+  }
 }

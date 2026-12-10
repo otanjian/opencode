@@ -5,6 +5,8 @@ import { Option, Schema } from "effect"
 
 export function bindDesktopRuntime() {
   if (!process.send || !process.connected) throw new Error("Missing desktop runtime channel")
+  const account = process.env.OPENCODE_RSM_BRIDGE_MODE === "account"
+  delete process.env.OPENCODE_RSM_BRIDGE_MODE
   const ready = Promise.withResolvers<void>()
   const pending = new Map<string, (allowed: boolean) => void>()
   const decode = Schema.decodeUnknownOption(RsmParentMessage)
@@ -17,6 +19,13 @@ export function bindDesktopRuntime() {
     const decoded = decode(input)
     if (Option.isNone(decoded)) return
     const message = decoded.value
+    if (message.type === "model-config") {
+      RsmRuntime.setManagedModel(message.config)
+      process.send!({ type: "model-config-applied" })
+      // The account service has no agent to bind; its credential is the only reason it waits for the channel.
+      if (account) ready.resolve()
+      return
+    }
     if (message.type === "model") {
       RsmRuntime.setModel(message.model)
       process.send!({ type: "model-ready" })
@@ -39,5 +48,7 @@ export function bindDesktopRuntime() {
     process.send!({ type: "bound" })
     ready.resolve()
   })
+  // Tell the owner the channel can receive before it sends a snapshot or a binding.
+  process.send({ type: "channel-ready" })
   return ready.promise
 }

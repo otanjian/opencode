@@ -5,6 +5,7 @@ import path from "node:path"
 import { DesktopCli } from "../service/desktop-cli"
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import { createDesktopRuntime } from "./runtime"
+import { modelSyncEnabled } from "./mode"
 import { Context, Effect, Layer } from "effect"
 import { RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
@@ -30,6 +31,7 @@ export const layer = Layer.effect(
 
     const runtime = createDesktopRuntime({
       root: path.join(app.getPath("userData"), "enterprise"),
+      home: app.getPath("home"),
       command: async () => (await Effect.runPromise(cli.resolve)).command,
       credential: SidecarCredentials.enterprise,
       changed: () => broadcast(broker.status()),
@@ -45,9 +47,17 @@ export const layer = Layer.effect(
       installations: createAgentInstallations(storage.db),
       openExternal: (url) => shell.openExternal(url),
       onChange: broadcast,
+      modelSync: modelSyncEnabled(process.env),
+      modelConfig: runtime.setModelConfig,
+      account: runtime.account,
     })
 
-    yield* Effect.addFinalizer(() => Effect.sync(() => broker.dispose()))
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        broker.dispose()
+        runtime.dispose()
+      }),
+    )
 
     return Service.of(broker)
   }),

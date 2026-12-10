@@ -18,15 +18,16 @@ export function transition(state: CardState, event: Event): CardState {
   return { status: "idle", installed: true }
 }
 
-export function cardView(state: CardState) {
-  const reinstall =
-    state.status === "failed" && state.installed && (state.reason === "changed" || state.reason === "missing")
+export function cardView(state: CardState, permission?: RsmAgentResult["status"]) {
+  const error = state.status === "failed" ? state.reason : permission === "ready" ? undefined : permission
+
+  const reinstall = state.installed && (error === "changed" || error === "missing")
 
   return {
     reinstall,
     installed: state.installed,
     busy: state.status === "busy",
-    error: state.status === "failed" ? state.reason : undefined,
+    error,
   }
 }
 
