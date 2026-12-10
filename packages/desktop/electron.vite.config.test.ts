@@ -14,6 +14,29 @@ const load = async (command: "build" | "serve") => ({
 // Bundled into the main process, so the manifest must not also ship them as external packages.
 const bundled = ["effect", "@effect/platform-node", "@effect/platform-node-shared", "drizzle-orm"]
 
+test.each([
+  { value: undefined, enabled: false },
+  { value: "", enabled: false },
+  { value: "0", enabled: false },
+  { value: "true", enabled: false },
+  { value: "1", enabled: true },
+])("encodes only an explicit enterprise build default: %j", async ({ value, enabled }) => {
+  const previous = process.env.OPENCODE_RSM_DESKTOP
+
+  try {
+    if (value === undefined) delete process.env.OPENCODE_RSM_DESKTOP
+    else process.env.OPENCODE_RSM_DESKTOP = value
+
+    const result = await load("build")
+    expect(result.config.main?.define?.["import.meta.env.OPENCODE_RSM_DESKTOP"]).toBe(JSON.stringify(enabled))
+    expect(result.config.renderer?.define?.["import.meta.env.OPENCODE_RSM_DESKTOP"]).toBeUndefined()
+    expect(result.config.preload?.define?.["import.meta.env.OPENCODE_RSM_DESKTOP"]).toBeUndefined()
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_RSM_DESKTOP
+    else process.env.OPENCODE_RSM_DESKTOP = previous
+  }
+})
+
 test("minifies only builds, previews onboarding only in development, and ships sourcemaps and public assets", async () => {
   const previous = process.env.OPENCODE_TEST_ONBOARDING
   const previousTarget = process.env.OPENCODE_TARGET

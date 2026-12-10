@@ -26,6 +26,21 @@ Both read the same environment as every other release package:
 | `OPENCODE_CHANNEL` | `dev` (default), `beta`, or `latest`/`prod`. Picks the app identity, icons and bundled CLI.                     |
 | `OPENCODE_VERSION` | Version stamped into the app and its packages.                                                                  |
 | `OPENCODE_TARGET`  | `darwin-arm64`, `darwin-x64`, `windows-arm64`, `windows-x64`, `linux-x64`, `linux-arm64`. Defaults to the host. |
+| `OPENCODE_RSM_DESKTOP` | Set to exactly `1` when building to enable optional enterprise settings by default in the installed app. Unset and other values keep those settings off. |
+
+To enable enterprise settings without requiring users to set environment variables, build from this package
+directory with the release channel, version and target already set:
+
+```bash
+OPENCODE_RSM_DESKTOP=1 bun run build
+bun run pack
+```
+
+The build records only this boolean in the main process; it does not embed the build machine's `OPENCODE_FLAGS`.
+Rebuild before packaging when changing this option. At runtime, `OPENCODE_FLAGS=-rsm_desktop` still disables enterprise
+settings, and `OPENCODE_FLAGS=rsm_desktop` enables them in an ordinary build. `all` alone does not enable them.
+Desktop sign-in and the account menu remain available independently of this option. Managed default-model synchronization
+continues to use the separate `rsm_model_sync` flag; disabling enterprise settings does not disable login or model sync.
 
 The CLI is placed outside `app.asar` in the application's resources directory, and packaging fails if it is missing.
 `bun run build` uses `packages/cli/dist` when that holds the target's CLI. Otherwise `dev` (and `local`, unset or unrecognized)
