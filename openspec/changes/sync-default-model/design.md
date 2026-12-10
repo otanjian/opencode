@@ -92,6 +92,19 @@
 
 默认只扩展私有消息及桌面 IPC；如确需改变公共 HttpApi，使用实验接口规则并从 packages/client 运行 bun run generate。保持 Schema → Core/Protocol → Server 的依赖方向。
 
+### D7. 普通新会话默认连接账号工作区
+
+账号服务存在只表示模型快照已经下发且服务 ready。桌面 renderer 在把 `status.runtimes` 映射为插件连接时，给 `key === "rsm-account"` 的项标记 `account: true`，App 侧的 `ServerConnection.Plugin` 增加同名可选字段；不新增 IPC 字段，也不把 Agent runtime 当默认。
+
+`layout.home.selection` 增加持久化 `pinned`。Home 机器环境额外接收当前可见的账号连接 key 作为 `defaultServer`：
+
+- `pinned !== true` 且 `defaultServer` 可见时，Home 自动选中账号工作区；自动写入只保存 `server`/`directory`，不写 `pinned`。
+- 用户在 Home 点服务器、选项目或添加项目时写 `pinned: true`；之后即使重启也保持该选择，不再自动切回账号。
+- 账号服务因退出、租户切换、模型失效或 flag 关闭而消失时，Home 回退到第一个服务器并清除 pin；账号重新出现后再次自动选中。
+- 自动切换保留原目录（同一台机器上的真实路径），不复用旧 server 的项目 ID；账号端还没有该项目记录时，新建会话直接以该目录创建 draft，不弹项目选择器。
+
+`useProjectStart` 在 Home/设置场景优先使用 `home.selection`，`tabs.lastTarget()` 只作目录和兜底来源，使按钮语义与 Home 实际显示一致。已有会话、会话页内新建、深链和企业 Agent 目录不走这条默认。
+
 ## Risks / Trade-offs
 
 - [不保存 Key] → 重启重新获取，与当前必须重新登录一致；没有新增离线承诺。

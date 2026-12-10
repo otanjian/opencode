@@ -14,7 +14,7 @@ import { createProjectActions } from "./actions"
 type StartTarget =
   | { type: "loading"; connection?: ServerConnection.Any; project?: undefined }
   | { type: "reconnect" | "add"; connection: ServerConnection.Any; project?: undefined }
-  | { type: "new"; connection: ServerConnection.Any; project: Project }
+  | { type: "new"; connection: ServerConnection.Any; project?: Project; directory: string }
 
 export function useProjectStart() {
   const layout = useLayout()
@@ -37,7 +37,12 @@ export function useProjectStart() {
     if (!tabs.restoreReady() || !layout.ready()) return { type: "loading" }
     const tab = settings.active() ? tabs.restoreTab(settings.route()) : undefined
 
-    const last = tabs.lastTarget() ?? layout.home.selection()
+    // Home shows its own selection; the last tab is only a fallback for the server and its directory.
+    const home = layout.home.selection()
+
+    const recent = tabs.lastTarget()
+
+    const last = home.server ? home : (recent ?? home)
 
     const server = tab?.server ?? last.server
 
@@ -55,17 +60,26 @@ export function useProjectStart() {
 
     const directory = tab?.server === key ? tabProjectDirectory(ctx, tab, tabs.info[tabKey(tab)]?.directory) : undefined
 
-    const preferred = directory ?? (last.server === key ? last.directory : undefined)
+    const preferred =
+      directory ??
+      (last.server === key ? last.directory : undefined) ??
+      (recent?.server === key ? recent.directory : undefined)
 
     const worktree = preferred && (ctx.projects.forDirectory(preferred)?.worktree ?? preferred)
 
     const selected = worktree && used.find((project) => pathKey(project.worktree) === pathKey(worktree))
 
+    if (selected) return { type: "new", project: selected, directory: selected.worktree, connection }
+
+    // The account workspace starts without project records, so its first session keeps the directory Home selected.
+    if (connection.type === "plugin" && connection.account && preferred)
+      return { type: "new", directory: preferred, connection }
+
     const lastID = ctx.projects.last()?.id
 
-    const project = selected || used.find((project) => project.id === lastID) || used[0]
+    const project = used.find((project) => project.id === lastID) || used[0]
 
-    if (project) return { type: "new", project, connection }
+    if (project) return { type: "new", project, directory: project.worktree, connection }
 
     return { type: ctx.sync.project.ready() ? "add" : "loading", connection }
   }
@@ -91,8 +105,8 @@ export function useProjectStart() {
     }
 
     if (next.type === "new") {
-      global.serverCtx(server)?.projects.touch(next.project.worktree)
-      void tabs.newDraft({ server, directory: next.project.worktree, draftID })
+      global.serverCtx(server)?.projects.touch(next.directory)
+      void tabs.newDraft({ server, directory: next.directory, draftID })
 
       return true
     }

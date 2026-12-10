@@ -12,6 +12,8 @@ import {
 
 const SIDECAR = ServerConnection.Key.make("sidecar")
 
+const ACCOUNT = ServerConnection.Key.make("rsm-account")
+
 const REMOTE = ServerConnection.Key.make("https://apollo.example.test")
 
 const REPO = { id: "proj_repo", worktree: "/srv/repo" }
@@ -24,6 +26,7 @@ const server = (key: ServerConnection.Key, input: Partial<HomeServerSnapshot> = 
   key,
   failed: false,
   connected: true,
+  account: false,
   projectsReady: true,
   usedProjects: [],
   ...input,
@@ -155,7 +158,7 @@ describe("home selection machine", () => {
     })
 
     expect(switched.effects).toEqual([
-      { type: "selection.persist", selection: { server: SIDECAR, directory: APP.worktree } },
+      { type: "selection.persist", selection: { server: SIDECAR, directory: APP.worktree, pinned: true } },
       { type: "worktrees.list", attempt: 2, server: SIDECAR, projectID: APP.id },
     ])
     const late = transitionHomeSelection(switched.state, { type: "worktrees.listed", attempt: 1 })
@@ -183,7 +186,7 @@ describe("home selection machine", () => {
     expect(selectHomeSelection(focused.state)).toEqual({ server: REMOTE })
 
     const loaded = sync(focused.state, env({ stored, servers: [server(SIDECAR), server(REMOTE)] }))
-    expect(loaded.effects).toEqual([{ type: "selection.persist", selection: { server: REMOTE } }])
+    expect(loaded.effects).toEqual([{ type: "selection.persist", selection: { server: REMOTE, pinned: true } }])
   })
 
   test("keeps the directory while its server is signed out, and clears it only once the server lists projects", () => {
@@ -218,9 +221,11 @@ describe("home selection machine", () => {
     expect(toggle(ready, SIDECAR, "C:/OpenCode/unused").state).toBe(ready)
 
     const on = toggle(ready, SIDECAR, API.worktree)
-    expect(on.effects).toEqual([{ type: "selection.persist", selection: { server: SIDECAR, directory: API.worktree } }])
+    expect(on.effects).toEqual([
+      { type: "selection.persist", selection: { server: SIDECAR, directory: API.worktree, pinned: true } },
+    ])
     const off = toggle(on.state, SIDECAR, "C:\\OpenCode\\api\\")
-    expect(off.effects).toEqual([{ type: "selection.persist", selection: { server: SIDECAR } }])
+    expect(off.effects).toEqual([{ type: "selection.persist", selection: { server: SIDECAR, pinned: true } }])
   })
 
   test("an added project is selected unless the user chose something else first", () => {
@@ -242,7 +247,7 @@ describe("home selection machine", () => {
     const added = transitionHomeSelection(listed.state, { type: "project.added", attempt: 1, project: API })
     expect(added.state).toMatchObject({ status: "ready", server: SIDECAR, project: API, adding: undefined })
     expect(added.effects).toEqual([
-      { type: "selection.persist", selection: { server: SIDECAR, directory: API.worktree } },
+      { type: "selection.persist", selection: { server: SIDECAR, directory: API.worktree, pinned: true } },
     ])
 
     const moved = transitionHomeSelection(listed.state, { type: "server.focused", server: REMOTE })
@@ -264,6 +269,64 @@ describe("home selection machine", () => {
     const shown = sync(first.state, env({ stored: { server: SIDECAR, directory: API.worktree }, servers }))
     expect(shown.state).toMatchObject({ status: "ready", server: SIDECAR, project: API })
     expect(shown.effects).toEqual([])
+  })
+
+  test("defaults Home to the account workspace until the user picks a server", () => {
+    const servers = [server(SIDECAR), server(ACCOUNT, { account: true })]
+
+    const result = sync(
+      INITIAL_HOME_SELECTION_STATE,
+      env({ stored: { server: SIDECAR }, defaultServer: ACCOUNT, servers }),
+    )
+
+    expect(selectHomeSelection(result.state)).toEqual({ server: ACCOUNT })
+    expect(result.effects).toEqual([{ type: "selection.persist", selection: { server: ACCOUNT } }])
+  })
+
+  test("keeps the chosen directory when the default moves to the account workspace", () => {
+    const result = sync(
+      INITIAL_HOME_SELECTION_STATE,
+      env({
+        stored: { server: SIDECAR, directory: API.worktree },
+        defaultServer: ACCOUNT,
+        servers: [
+          server(SIDECAR, { usedProjects: [API] }),
+          server(ACCOUNT, { account: true, usedProjects: [REPO] }),
+        ],
+      }),
+    )
+
+    expect(result.state).toMatchObject({
+      status: "ready",
+      server: ACCOUNT,
+      project: undefined,
+      directory: API.worktree,
+    })
+    expect(result.effects).toEqual([
+      { type: "selection.persist", selection: { server: ACCOUNT, directory: API.worktree } },
+    ])
+  })
+
+  test("keeps a server the user picked, and clears the pin when that server disappears", () => {
+    const servers = [server(SIDECAR), server(ACCOUNT, { account: true })]
+    const ready = settle(env({ stored: { server: SIDECAR }, defaultServer: ACCOUNT, servers }))
+
+    const local = transitionHomeSelection(ready, { type: "server.focused", server: SIDECAR })
+    expect(local.effects).toEqual([{ type: "selection.persist", selection: { server: SIDECAR, pinned: true } }])
+
+    const kept = sync(local.state, env({ stored: { server: SIDECAR, pinned: true }, defaultServer: ACCOUNT, servers }))
+    expect(selectHomeSelection(kept.state)).toEqual({ server: SIDECAR, pinned: true })
+
+    const account = transitionHomeSelection(kept.state, { type: "server.focused", server: ACCOUNT })
+    expect(selectHomeSelection(account.state)).toEqual({ server: ACCOUNT, pinned: true })
+
+    const gone = sync(account.state, env({ stored: { server: ACCOUNT, pinned: true }, servers: [server(SIDECAR)] }))
+    expect(selectHomeSelection(gone.state)).toEqual({ server: SIDECAR })
+    expect(gone.effects).toEqual([{ type: "selection.persist", selection: { server: SIDECAR } }])
+
+    // An unpinned Home prefers the account workspace again when it returns.
+    const back = sync(gone.state, env({ stored: { server: SIDECAR }, defaultServer: ACCOUNT, servers }))
+    expect(selectHomeSelection(back.state)).toEqual({ server: ACCOUNT })
   })
 
   test("ignores everything once disposed", () => {
