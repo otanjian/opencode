@@ -29,3 +29,15 @@ Run `bun test script/utils.test.ts --timeout 30000` from `packages/desktop` befo
 - Cross-target resource preparation is only one stage → installer generation and Windows runtime validation remain separate evidence owned by the packaging task.
 - Tests change `OPENCODE_TARGET` → save and restore it after each test; do not run the table concurrently.
 - Existing task changes share this branch → retain the enterprise build switch and do not rewrite its change artifacts.
+
+## Gitea validation follow-up
+
+The user requires successful remote CI before merging to `rdai`. The instance only has a Windows runner labelled `rsmagent-web-sync`; upstream Blacksmith labels cannot run there, and the upstream typecheck workflow does not target `rdai`.
+
+Add `.gitea/workflows/desktop-readiness.yml` as the Gitea entry point. Preserve the safe `/Gitea` checkout pattern used by the Web repository, with full history, LF checkout, the exact event SHA and a job token restricted to process-level Git configuration. Gitea uses a PR head rather than a synthetic merge commit: comparison bases must use the event's base SHA. PR and normal push tests use Turbo's affected selection; manual/new-branch runs test all suites.
+
+Retain repository lint, full official TypeScript checking, changed GUI lint and unit tests without `continue-on-error`. Use fixed-SHA official Node/Bun actions via full GitHub URLs, a frozen lockfile install and the upstream Windows file-watcher setting. Use `--force` to rerun affected tests without expanding selection to unrelated packages; do not change Turbo's global dependencies.
+
+The first-existing-directory rule makes `.gitea/workflows` replace `.github/workflows` for this Gitea instance. Record that upstream triage, release and deployment automation is no longer scheduled here; those files remain untouched. This adapts unavailable upstream runners rather than reporting queued jobs as passing, and changes no branch protection.
+
+Validate YAML structure, every Bash run block, event/base selection and real Turbo affected discovery before push. Obtain independent review and the main agent's candidate approval. The task stays incomplete until the real Gitea run succeeds; Windows tooling or baseline test failures must be recorded and diagnosed, not masked.

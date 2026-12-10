@@ -1,0 +1,11 @@
+# Desktop checks on Gitea
+
+`workflows/desktop-readiness.yml` checks pull requests to `rdai` (including drafts), pushes to `rdai`, and manual runs on the existing `rsmagent-web-sync` runner. That runner currently runs Windows; steps explicitly use Bash. Node 24 and the Bun version in `packageManager` are installed through official actions pinned to commit SHAs, followed by `bun install --frozen-lockfile`.
+
+The gate runs repository lint, full official TypeScript checking, changed GUI lint, and affected unit suites with concurrency 3 and `--force` to execute the selected tests again. Windows uses the upstream file-watcher disable setting. Manual runs and pushes without a previous commit run all unit suites; workflow edits do not expand PR selection to unrelated packages. Test Git identities are job environment variables, not changes to the shared runner's global Git configuration.
+
+Checkout preserves the `/Gitea` installation path, full history and LF bytes, then selects the exact event SHA. Its temporary job token is passed only through process-level Git configuration and removed before later commands. Gitea PRs test their head commit, so changed lint and Turbo compare against `event.pull_request.base.sha`, not `HEAD^1`. Pushes compare against `event.before`; manual lint uses the merge base with `origin/rdai`.
+
+Gitea 1.27 uses the first existing directory in [`WORKFLOW_DIRS`](https://docs.gitea.com/1.27/administration/config-cheat-sheet/#actions-actions), whose default order is `.gitea/workflows,.github/workflows`. Adding this directory makes it this instance's workflow entry point. The upstream `.github` files remain for upstream compatibility, but Gitea no longer schedules their Blacksmith jobs, triage bots, release or deployment workflows. The available runner does not match those upstream labels; no branch-protection rule is changed by this adaptation.
+
+All gate failures remain failures. A green run covers the recorded candidate on the runner's platform; it does not establish macOS signing, Linux-only behavior, browser E2E, installer acceptance, automatic updates or deployment. Published test packages and their manual checks remain separate evidence. Merging requires the actual Gitea run to succeed; local checks and queued/skipped upstream jobs are not substitutes.

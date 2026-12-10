@@ -1,0 +1,135 @@
+name: Desktop readiness
+
+on:
+  pull_request:
+    branches: [rdai]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [rdai]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  desktop-required:
+    name: Desktop required checks
+    runs-on: rsmagent-web-sync
+    timeout-minutes: 90
+    env:
+      CI: "true"
+      PYTHONUTF8: "1"
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+      GIT_AUTHOR_NAME: RDAI CI
+      GIT_AUTHOR_EMAIL: ci@rsm.invalid
+      GIT_COMMITTER_NAME: RDAI CI
+      GIT_COMMITTER_EMAIL: ci@rsm.invalid
+    steps:
+      # Preserve the instance's /Gitea path and avoid storing the job token in Git config.
+      - name: Check out the exact candidate with full history
+        env:
+          CI_REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          CI_COMMIT: ${{ github.sha }}
+          CI_JOB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init .
+          git config core.autocrlf false
+          git config core.eol lf
+          git remote add origin "$CI_REPOSITORY_URL"
+          trap 'unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CI_JOB_TOKEN' EXIT
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${CI_REPOSITORY_URL}.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_JOB_TOKEN" | base64 | tr -d '\n')"
+          git fetch --no-recurse-submodules origin '+refs/heads/*:refs/remotes/origin/*' "$CI_COMMIT"
+          git checkout --detach "$CI_COMMIT"
+          test "$(git rev-parse HEAD)" = "$CI_COMMIT"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 CI_JOB_TOKEN
+
+      - name: Select the comparison base
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CI_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Gitea checks out the PR head, not GitHub's synthetic merge commit.
+          # A missing PR base is an error, not permission to test an empty diff.
+          if [ "$CI_EVENT" = pull_request ]; then
+            git cat-file -e "${CI_BASE_SHA}^{commit}"
+            base="$CI_BASE_SHA"
+            affected=true
+          elif [ "$CI_EVENT" = push ] && [ -n "$CI_BASE_SHA" ] && ! [[ "$CI_BASE_SHA" =~ ^0+$ ]]; then
+            git cat-file -e "${CI_BASE_SHA}^{commit}"
+            base="$CI_BASE_SHA"
+            affected=true
+          else
+            # Manual runs and a new branch run all unit suites. Changed-file lint
+            # still compares the candidate with the target branch's merge base.
+            base="$(git merge-base origin/rdai "$CI_COMMIT")"
+            affected=false
+          fi
+          printf 'LINT_BASE=%s\nTURBO_SCM_BASE=%s\nTURBO_SCM_HEAD=%s\nAFFECTED=%s\n' \
+            "$base" "$base" "$CI_COMMIT" "$affected" >> "$GITHUB_ENV"
+          printf 'Candidate: %s\nComparison base: %s\nAffected suites only: %s\n' "$CI_COMMIT" "$base" "$affected"
+
+      - name: Set up Node 24
+        uses: https://github.com/actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+          token: ""
+
+      - name: Select the pinned Bun baseline
+        id: bun-url
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_ARCH" = X64 ]; then
+            version="$(node -p "require('./package.json').packageManager.split('@')[1]")"
+            tag="bun-v${version}"
+            [ "$version" != canary ] || tag=canary
+            case "$RUNNER_OS" in
+              Windows) platform=windows ;;
+              Linux) platform=linux ;;
+              macOS) platform=darwin ;;
+              *) printf 'Unsupported runner OS: %s\n' "$RUNNER_OS" >&2; exit 1 ;;
+            esac
+            printf 'url=https://github.com/oven-sh/bun/releases/download/%s/bun-%s-x64-baseline.zip\n' \
+              "$tag" "$platform" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up pinned Bun
+        uses: https://github.com/oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: ${{ !steps.bun-url.outputs.url && 'package.json' || '' }}
+          bun-download-url: ${{ steps.bun-url.outputs.url }}
+
+      - name: Install locked dependencies
+        run: |
+          set -euo pipefail
+          node --version
+          bun --version
+          bun install --frozen-lockfile
+
+      - name: Lint the repository
+        run: bun run lint
+
+      - name: Check types with the official TypeScript compiler
+        run: bun run typecheck:tsc
+
+      - name: Lint changed GUI files
+        run: bun run lint:changed
+
+      - name: Run affected unit suites
+        env:
+          OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: ${{ runner.os == 'Windows' && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$AFFECTED" = true ]; then
+            GITHUB_ACTIONS=false bun turbo test --affected --concurrency=3 --force
+          else
+            GITHUB_ACTIONS=false bun turbo test --concurrency=3 --force
+          fi
