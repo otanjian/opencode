@@ -4,7 +4,9 @@ import { RsmModel } from "@opencode/schema/rsm-model"
 import { Option, Schema } from "effect"
 import { spawn, type ChildProcess } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, stat, writeFile } from "node:fs/promises"
+import type { RsmSync } from "@opencode/schema/rsm-sync"
+import type { createSyncSources } from "./sync-sources"
 import path from "node:path"
 import { createInterface } from "node:readline"
 import type { RsmAgentResult } from "../../shared/ipc-rpc/rsm"
@@ -73,6 +75,11 @@ export function createDesktopRuntime(options: {
   command: () => Promise<readonly string[]>
   credential: (url: string, password?: string) => void
   changed: () => void
+  sync?: {
+    enabled: boolean
+    sources: ReturnType<typeof createSyncSources>
+    installations: NonNullable<RsmBrokerOptions["installations"]>
+  }
 }) {
   type Endpoint = { url: string; key: string; directory: string; name: string; agentId: string }
 
@@ -172,6 +179,14 @@ export function createDesktopRuntime(options: {
     }
 
     const root = path.join(options.root, scope, server.slice(4))
+
+    const owner: RsmSync.Identity = {
+      origin: request.origin,
+      instance_id: manifest.instance_id,
+      user_id: request.userId,
+      tenant_id: request.tenantId,
+    }
+
     const directory = path.join(root, "workspace")
     const config = path.join(root, "config")
     const skills: RsmBinding["skills"][number][] = []
@@ -212,9 +227,7 @@ export function createDesktopRuntime(options: {
       const preference = manifest.model_preference
 
       const requested =
-        preference?.provider && preference.model
-          ? preference.provider + "/" + preference.model
-          : preference?.model
+        preference?.provider && preference.model ? preference.provider + "/" + preference.model : preference?.model
 
       // An agent that names the managed model by its server identity inherits the local managed provider. Any other
       // preference uses the catalog as before, so a mismatch still asks for configuration instead of borrowing a key.
@@ -253,6 +266,7 @@ export function createDesktopRuntime(options: {
             OPENCODE_SERVER_PASSWORD: password,
             OPENCODE_DB: path.join(root, "sessions.db"),
             OPENCODE_RSM_BRIDGE: "1",
+            OPENCODE_RSM_SYNC_IDENTITY: options.sync?.enabled ? JSON.stringify(owner) : undefined,
             OPENCODE_CONFIG_PROJECT_DISABLE: "1",
             OPENCODE_DISABLE_CLAUDE_CODE: "1",
             OPENCODE_CONFIG_DIR: config,
@@ -376,6 +390,7 @@ export function createDesktopRuntime(options: {
         abort.throwIfAborted()
 
         endpoints.set(server, { url, key: server, directory, name: manifest.name, agentId: request.id })
+        options.sync?.sources.register(owner, path.join(root, "sessions.db"))
         options.credential(url, password)
 
         return { status: "ready", localId: id, server }
@@ -430,7 +445,13 @@ export function createDesktopRuntime(options: {
 
   async function prepareAccount(input: AccountIdentity, identity: string): Promise<boolean> {
     const generation = accountStart
-    const root = path.join(options.root, keyOf([input.origin, input.userId, input.tenantId, input.instanceId]), "account")
+
+    const root = path.join(
+      options.root,
+      keyOf([input.origin, input.userId, input.tenantId, input.instanceId]),
+      "account",
+    )
+
     const config = path.join(root, "config")
     const directory = options.home
     await mkdir(root, { recursive: true, mode: 0o700 })
@@ -447,27 +468,39 @@ export function createDesktopRuntime(options: {
 
     const password = randomBytes(32).toString("base64url")
 
-    const child = spawn(command[0], [...command.slice(1), "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"], {
-      cwd: directory,
-      stdio: ["pipe", "pipe", "pipe", "ipc"],
-      serialization: "json",
-      windowsHide: true,
-      env: {
-        ...process.env,
-        OPENCODE_PASSWORD: password,
-        OPENCODE_SERVER_PASSWORD: password,
-        OPENCODE_DB: path.join(root, "sessions.db"),
-        OPENCODE_RSM_BRIDGE: "1",
-        OPENCODE_RSM_BRIDGE_MODE: "account",
-        OPENCODE_CONFIG_PROJECT_DISABLE: "1",
-        OPENCODE_DISABLE_CLAUDE_CODE: "1",
-        OPENCODE_CONFIG_DIR: config,
-        XDG_CONFIG_HOME: config,
-        XDG_DATA_HOME: path.join(root, "data"),
-        XDG_STATE_HOME: path.join(root, "state"),
-        XDG_CACHE_HOME: path.join(root, "cache"),
+    const child = spawn(
+      command[0],
+      [...command.slice(1), "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
+      {
+        cwd: directory,
+        stdio: ["pipe", "pipe", "pipe", "ipc"],
+        serialization: "json",
+        windowsHide: true,
+        env: {
+          ...process.env,
+          OPENCODE_PASSWORD: password,
+          OPENCODE_SERVER_PASSWORD: password,
+          OPENCODE_DB: path.join(root, "sessions.db"),
+          OPENCODE_RSM_BRIDGE: "1",
+          OPENCODE_RSM_SYNC_IDENTITY: options.sync?.enabled
+            ? JSON.stringify({
+                origin: input.origin,
+                instance_id: input.instanceId,
+                user_id: input.userId,
+                tenant_id: input.tenantId,
+              })
+            : undefined,
+          OPENCODE_RSM_BRIDGE_MODE: "account",
+          OPENCODE_CONFIG_PROJECT_DISABLE: "1",
+          OPENCODE_DISABLE_CLAUDE_CODE: "1",
+          OPENCODE_CONFIG_DIR: config,
+          XDG_CONFIG_HOME: config,
+          XDG_DATA_HOME: path.join(root, "data"),
+          XDG_STATE_HOME: path.join(root, "state"),
+          XDG_CACHE_HOME: path.join(root, "cache"),
+        },
       },
-    })
+    )
 
     const address = Promise.withResolvers<string>()
     const channel = Promise.withResolvers<void>()
@@ -548,6 +581,10 @@ export function createDesktopRuntime(options: {
         const url = await address.promise
         clearTimeout(timer)
         entry.url = url
+        options.sync?.sources.register(
+          { origin: input.origin, instance_id: input.instanceId, user_id: input.userId, tenant_id: input.tenantId },
+          path.join(root, "sessions.db"),
+        )
         options.credential(url, password)
         options.changed()
 
@@ -575,6 +612,39 @@ export function createDesktopRuntime(options: {
 
   return {
     activate,
+    async syncSources(owner: RsmSync.Identity) {
+      const account = path.join(
+        options.root,
+        keyOf([owner.origin, owner.user_id, owner.tenant_id, owner.instance_id]),
+        "account",
+        "sessions.db",
+      )
+
+      const scope = { origin: owner.origin, userId: owner.user_id, tenantId: owner.tenant_id }
+
+      // Saved installations predate sync registration. Resolve only their known, identity-bound paths.
+      const installed = Object.keys(options.sync?.installations.list(scope) ?? {}).flatMap((agent) => {
+        const manifest = options.sync?.installations.get(scope, agent)?.manifest
+
+        if (!manifest || manifest.instance_id !== owner.instance_id) return []
+        const directory = keyOf([owner.origin, owner.instance_id, owner.tenant_id, owner.user_id])
+        const id = "rsm-" + keyOf([directory, agent])
+
+        return [path.join(options.root, directory, keyOf([id, manifest.manifest_revision]), "sessions.db")]
+      })
+
+      for (const file of [account, ...installed]) {
+        if (
+          await stat(file).then(
+            (value) => value.isFile(),
+            () => false,
+          )
+        )
+          options.sync?.sources.register(owner, file)
+      }
+
+      return options.sync?.sources.list(owner) ?? []
+    },
     endpoints: () => [...endpoints.values()],
     account: {
       start: startAccount,

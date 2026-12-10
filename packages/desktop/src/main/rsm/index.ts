@@ -5,7 +5,9 @@ import path from "node:path"
 import { DesktopCli } from "../service/desktop-cli"
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import { createDesktopRuntime } from "./runtime"
-import { modelSyncEnabled } from "./mode"
+import { chatSyncEnabled, modelSyncEnabled } from "./mode"
+import { createChatSync } from "./sync"
+import { createSyncSources } from "./sync-sources"
 import { Context, Effect, Layer } from "effect"
 import { RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
@@ -28,6 +30,7 @@ export const layer = Layer.effect(
     const storage = yield* DesktopStorage.Service
 
     const cli = yield* DesktopCli.Service
+    const installations = createAgentInstallations(storage.db)
 
     const runtime = createDesktopRuntime({
       root: path.join(app.getPath("userData"), "enterprise"),
@@ -35,6 +38,7 @@ export const layer = Layer.effect(
       command: async () => (await Effect.runPromise(cli.resolve)).command,
       credential: SidecarCredentials.enterprise,
       changed: () => broadcast(broker.status()),
+      sync: { enabled: chatSyncEnabled(process.env), sources: createSyncSources(storage.db), installations },
     })
 
     function broadcast(status: ReturnType<Interface["status"]>) {
@@ -44,12 +48,20 @@ export const layer = Layer.effect(
     const broker: Interface = createRsmBroker({
       endpoints: runtime.endpoints,
       runtime: runtime.activate,
-      installations: createAgentInstallations(storage.db),
+      installations,
       openExternal: (url) => shell.openExternal(url),
       onChange: broadcast,
       modelSync: modelSyncEnabled(process.env),
       modelConfig: runtime.setModelConfig,
       account: runtime.account,
+      chatSync: chatSyncEnabled(process.env)
+        ? createChatSync({
+            command: async () => (await Effect.runPromise(cli.resolve)).command,
+            sources: runtime.syncSources,
+            changed: () => broadcast(broker.status()),
+            expired: () => broker.expireSession(),
+          })
+        : undefined,
     })
 
     yield* Effect.addFinalizer(() =>

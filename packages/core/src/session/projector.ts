@@ -32,6 +32,7 @@ import type { SessionSchema } from "./schema.js"
 import { SessionHistory } from "./history.js"
 import { CodeModeRepl } from "../codemode/repl.js"
 import { ProjectTable } from "../project/sql.js"
+import { RsmSync } from "../rsm-sync/index.js"
 
 type DatabaseService = Database.Interface["db"]
 type MessageEvent = Exclude<
@@ -948,9 +949,17 @@ const layer = Layer.effectDiscard(
         )
       }),
     )
+    yield* RsmSync.initialize(db)
     yield* Effect.forEach(
       SessionEvent.DurableDefinitions,
-      (definition) => bus.project(definition, (event) => projectSession(db, repl, event)),
+      (definition) =>
+        bus.project(definition, (event) =>
+          Effect.gen(function* () {
+            if (event.type === SessionEvent.Deleted.type) yield* RsmSync.capture(db, event.data.sessionID, true)
+            yield* projectSession(db, repl, event)
+            if (event.type !== SessionEvent.Deleted.type) yield* RsmSync.capture(db, event.data.sessionID)
+          }),
+        ),
       { discard: true },
     )
     yield* bus.subscribe([SessionEvent.Step.Ended, SessionEvent.Step.Failed, SessionEvent.UsageRecorded]).pipe(

@@ -72,6 +72,20 @@ export type RsmModelStatus =
     }
 
 export type RsmStatus = {
+  chatSync?: {
+    readonly status: "stopped" | "waiting" | "syncing" | "failed"
+    readonly pending: number
+    readonly lastSuccess?: number
+    readonly failure?:
+      | "network"
+      | "limited"
+      | "forbidden"
+      | "unavailable"
+      | "invalid"
+      | "oversize"
+      | "source"
+      | "expired"
+  }
   enabled: boolean
   /** The rsmagent origin this window talks to; the sign-in screen shows and edits it. */
   origin: string

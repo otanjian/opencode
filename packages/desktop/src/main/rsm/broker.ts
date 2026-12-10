@@ -1,5 +1,6 @@
 import type { RsmIntent } from "@opencode/schema/rsm-runtime"
 import type { RsmModel } from "@opencode/schema/rsm-model"
+import type { createChatSync } from "./sync"
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -34,6 +35,7 @@ const LOOPBACK_HOST = "127.0.0.1"
 import type { createAgentInstallations } from "./installations"
 
 export type RsmBrokerOptions = {
+  readonly chatSync?: ReturnType<typeof createChatSync>
   /** The runtime acknowledges only durable activations and revalidates a binding on launch. */
   readonly runtime?: (
     request: RsmAgentRequest,
@@ -116,6 +118,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       enabled: enterprise,
       origin,
       modelSync,
+      chatSync: options.chatSync?.status(),
       runtimes: [
         ...(options.endpoints?.() ?? []),
         ...(accountRuntime ? [{ key: "rsm-account", ...accountRuntime }] : []),
@@ -150,15 +153,27 @@ export function createRsmBroker(options: RsmBrokerOptions) {
         state.tenantId !== next.state.tenantId)
     ) {
       agentScope.abort()
+      options.chatSync?.stop()
       agentScope = new AbortController()
       access = AgentAccess.transition(access, { type: "reset" })
-    } else if (state.status === "signed-in" && next.state.status === "signed-in" && state.permission !== next.state.permission) {
+    } else if (
+      state.status === "signed-in" &&
+      next.state.status === "signed-in" &&
+      state.permission !== next.state.permission
+    ) {
       access = AgentAccess.transition(access, { type: "reset" })
+      options.chatSync?.stop()
     }
 
     state = next.state
 
     if (event.type === "permissions.received" && state.status === "signed-in") {
+      options.chatSync?.connect({
+        origin,
+        user_id: state.account.userId,
+        tenant_id: event.tenantId,
+        token: state.token,
+      })
       access = AgentAccess.transition(access, { type: "load", attempt: state.attempt })
       void loadLaunchPermissions(state.attempt, state.token, event.tenantId, agentScope.signal)
 
@@ -563,6 +578,10 @@ export function createRsmBroker(options: RsmBrokerOptions) {
   }
 
   return {
+    expireSession() {
+      if (state.status === "signed-in")
+        dispatch({ type: "account.failed", attempt: state.attempt, failure: { code: "session-expired" } })
+    },
     status,
 
     agentAction(input: RsmAgentRequest): Promise<RsmAgentResult> {
@@ -684,6 +703,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     },
 
     dispose() {
+      options.chatSync?.stop()
       agentScope.abort()
       abortRequest()
       abortModel()

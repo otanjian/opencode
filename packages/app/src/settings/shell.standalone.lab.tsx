@@ -182,6 +182,7 @@ export const EnterpriseAccountMember = {
       platform={accountPlatform(
         accountStatus({
           tenants: [tenantA, tenantB],
+          chatSync: { status: "failed", pending: 2, lastSuccess: 1700000000000, failure: "oversize" },
           permission: {
             status: "verified",
             tenantId: tenantA.id,

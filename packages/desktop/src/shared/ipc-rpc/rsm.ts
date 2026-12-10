@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { RsmModel } from "@opencode/schema/rsm-model"
+import { RsmSync } from "@opencode/schema/rsm-sync"
 
 /** The fixed public client id the rsmagent environment registers for this app. */
 export const rsmClientID = "rsmdesktop"
@@ -159,6 +160,7 @@ const rsmAgentStatuses = [
  * PKCE verifier: the main process keeps those.
  */
 export const RsmStatus = Schema.Struct({
+  chatSync: Schema.optionalKey(RsmSync.Status),
   /** Whether the optional enterprise settings are enabled. */
   enabled: Schema.Boolean,
   /** The rsmagent origin this window talks to; the sign-in screen shows and edits it. */

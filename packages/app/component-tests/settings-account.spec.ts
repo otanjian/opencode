@@ -17,6 +17,11 @@ test("shows the selected tenant and its role permission items", async ({ mount }
   await expect(component.getByText("2 role permission items in this tenant.")).toBeVisible()
   await expect(component.locator('[data-action="settings-rsm-revalidate"]')).toBeVisible()
   await expect(component.locator('[data-action="settings-rsm-sign-out"]')).toBeVisible()
+  await expect(component.getByText("Chat and usage sync", { exact: true })).toBeVisible()
+  await expect(component.getByText("2 sessions pending", { exact: true })).toBeVisible()
+  await expect(component.getByText(/^Last successful upload:/)).toBeVisible()
+  await expect(component.getByRole("button", { name: "Retry", exact: true })).toBeEnabled()
+  await expect(component.getByText(/A chat exceeds/)).toBeVisible()
 })
 
 test("shows a platform administrator whose tenant returned no role permission items", async ({ mount }) => {

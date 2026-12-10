@@ -1,5 +1,6 @@
 import { RsmIntent } from "@opencode/schema/rsm-runtime"
 import { RsmModel } from "@opencode/schema/rsm-model"
+import { RsmSync } from "@opencode/schema/rsm-sync"
 import { createHash, randomBytes } from "node:crypto"
 import { Option, Schema } from "effect"
 import type {
@@ -392,6 +393,10 @@ export async function readAgentAvatar(origin: string, token: string, tenant: str
   if (!response.ok || !mime || !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime)) return null
 
   return `data:${mime};base64,${Buffer.from(await response.arrayBuffer()).toString("base64")}`
+}
+
+export function sendSyncBatch(origin: string, token: string, tenant: string, body: RsmSync.Batch, signal: AbortSignal) {
+  return requestResponse(origin, RsmSync.endpoint, { method: "POST", token, tenant, body, signal, cache: "no-store" })
 }
 
 async function requestResponse(origin: string, path: string, init: RequestOptions, accept = "application/json") {
