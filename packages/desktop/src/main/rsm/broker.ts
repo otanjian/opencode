@@ -79,7 +79,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
   // The sign-in screen may point the window at another environment before it signs in; nothing else re-aims it.
   let origin = resolveEnterpriseOrigin(process.env)
   const clientId = resolveEnterpriseClientID(process.env)
-  let state = initialState(enterpriseEnabled(process.env.OPENCODE_FLAGS))
+  let state = initialState(enterpriseEnabled(process.env.OPENCODE_FLAGS, import.meta.env.OPENCODE_RSM_DESKTOP === true))
   let pending: Pending | undefined
   let request: AbortController | undefined
 

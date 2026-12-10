@@ -4,18 +4,18 @@ import { rsmClientID, rsmDefaultOrigin } from "../../shared/ipc-rpc/rsm"
 export const enterpriseFlag = "rsm_desktop"
 
 /**
- * Whether the enterprise account was explicitly enabled.
+ * Whether the enterprise account was enabled by this build or explicitly at runtime.
  *
- * The flag is opt-in-only, so `OPENCODE_FLAGS=all` leaves it off: the account entry stays hidden and the main process
- * makes no enterprise request. A leading `-` removes it again, as in `rsm_desktop,-rsm_desktop`.
+ * Ordinary builds keep the opt-in-only flag off, including with `OPENCODE_FLAGS=all`. Enterprise builds carry their
+ * own default; a runtime `-rsm_desktop` always turns it off, even when the positive flag is also present.
  */
-export function enterpriseEnabled(flags: string | undefined) {
+export function enterpriseEnabled(flags: string | undefined, bundledDefault = false) {
   const tokens = (flags ?? "")
     .split(",")
     .map((token) => token.trim())
     .filter(Boolean)
 
-  return tokens.includes(enterpriseFlag) && !tokens.includes(`-${enterpriseFlag}`)
+  return !tokens.includes(`-${enterpriseFlag}`) && (bundledDefault || tokens.includes(enterpriseFlag))
 }
 
 /**

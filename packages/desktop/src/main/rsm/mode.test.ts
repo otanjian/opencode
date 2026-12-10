@@ -3,6 +3,21 @@ import { rsmDefaultOrigin } from "../../shared/ipc-rpc/rsm"
 import { enterpriseEnabled, resolveEnterpriseClientID, resolveEnterpriseOrigin } from "./mode"
 
 describe("enterprise mode", () => {
+  test.each([
+    { flags: undefined, bundledDefault: false, enabled: false },
+    { flags: undefined, bundledDefault: true, enabled: true },
+    { flags: "", bundledDefault: true, enabled: true },
+    { flags: "all", bundledDefault: true, enabled: true },
+    { flags: "todo", bundledDefault: true, enabled: true },
+    { flags: "rsm_desktop", bundledDefault: false, enabled: true },
+    { flags: "-rsm_desktop", bundledDefault: true, enabled: false },
+    { flags: "all,-rsm_desktop", bundledDefault: true, enabled: false },
+    { flags: "rsm_desktop,-rsm_desktop", bundledDefault: true, enabled: false },
+    { flags: "-rsm_desktop,rsm_desktop", bundledDefault: true, enabled: false },
+  ])("resolves the enterprise build default and runtime opt-out: %j", ({ flags, bundledDefault, enabled }) => {
+    expect(enterpriseEnabled(flags, bundledDefault)).toBe(enabled)
+  })
+
   test("is off unless the opt-in flag is named", () => {
     expect(enterpriseEnabled(undefined)).toBe(false)
     expect(enterpriseEnabled("")).toBe(false)

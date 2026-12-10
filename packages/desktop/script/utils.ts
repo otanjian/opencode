@@ -125,15 +125,19 @@ export function versionFile(cli: string) {
 }
 
 async function prepareCli(dest: string) {
+  const os = getCurrentCli().os
+
+  if (os === "win32") return
+
   const { $ } = await import("bun")
 
   if (process.platform !== "win32") await chmod(dest, 0o755)
 
-  if (process.platform === "darwin") await $`codesign --force --sign - ${dest}`
+  if (process.platform === "darwin" && os === "darwin") await $`codesign --force --sign - ${dest}`
 }
 
 export function windowsify(path: string) {
   if (path.endsWith(".exe")) return path
 
-  return `${path}${process.platform === "win32" ? ".exe" : ""}`
+  return `${path}${getCurrentCli().os === "win32" ? ".exe" : ""}`
 }
