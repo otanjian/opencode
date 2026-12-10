@@ -9,17 +9,17 @@ import { useSettingsDialog } from "@/settings/command"
 import { useCommand } from "@/shell/commands/command"
 import "./sidebar-account.css"
 
-export function SidebarAccount() {
+export function SidebarAccount(props: { compact?: boolean }) {
   const account = createRsmAccount()
   const language = useLanguage()
   const command = useCommand()
   const openSettings = useSettingsDialog()
   const identity = () => account.status()?.account
-  const name = () => identity()?.displayName || identity()?.username || language.t("settings.tab.account")
+  const name = () => identity()?.displayName || identity()?.username || ""
 
   return (
-    <Show when={account.visible()}>
-      <div class="sidebar-account">
+    <Show when={identity()}>
+      <div class="sidebar-account" data-compact={props.compact ? "" : undefined}>
         <Menu placement="top-start" gutter={8} fitViewport modal={false}>
           <Menu.Trigger class="sidebar-account-trigger" aria-label={name()} title={identity()?.username}>
             <Avatar fallback={name()} aria-hidden="true" />
@@ -33,20 +33,10 @@ export function SidebarAccount() {
                 {language.t("sidebar.settings")}
               </Menu.Item>
               <Menu.Separator />
-              <Show
-                when={account.status()?.phase === "signed-in"}
-                fallback={
-                  <Menu.Item onSelect={account.signIn}>
-                    <Icon name="arrow-right" />
-                    {language.t("settings.account.signIn")}
-                  </Menu.Item>
-                }
-              >
-                <Menu.Item onSelect={account.signOut}>
-                  <Icon name="arrow-left" />
-                  {language.t("settings.account.signOut")}
-                </Menu.Item>
-              </Show>
+              <Menu.Item onSelect={account.signOut}>
+                <Icon name="arrow-left" />
+                {language.t("settings.account.signOut")}
+              </Menu.Item>
             </Menu.Content>
           </Menu.Portal>
         </Menu>

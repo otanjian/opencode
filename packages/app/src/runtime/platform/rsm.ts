@@ -38,17 +38,56 @@ export type RsmPermission =
   | { status: "verified"; tenantId: string; permissions: readonly string[]; authorizationMode: string | null }
   | { status: "failed"; tenantId: string; failure: RsmFailure }
 
+/** Why the managed default model could not be used. Authentication expiry signs the account out instead. */
+export type RsmModelFailure = {
+  code: "model-forbidden" | "model-unavailable" | "model-protocol-unsupported" | "model-invalid" | "model-network"
+  message?: string
+}
+
+/** The managed default model as every window may know it: names and a phase, never the key. */
+export type RsmModelStatus =
+  | { status: "idle" }
+  | {
+      status: "loading"
+      tenantId: string
+      refresh: boolean
+      providerName?: string
+      modelName?: string
+    }
+  | {
+      status: "ready"
+      tenantId: string
+      providerId: string
+      providerName: string
+      modelId: string
+      modelName: string
+      protocol: string
+    }
+  | {
+      status: "failed"
+      tenantId: string
+      failure: RsmModelFailure
+      providerName?: string
+      modelName?: string
+    }
+
 export type RsmStatus = {
   enabled: boolean
   /** The rsmagent origin this window talks to; the sign-in screen shows and edits it. */
   origin: string
   installed?: readonly { id: string; name: string }[]
+  /** Absent while login or tenant refresh is checking installed agents. */
+  launchPermissions?: readonly { id: string; status: RsmAgentResult["status"] }[]
   runtimes?: readonly { key: string; url: string; directory: string; name: string; agentId?: string }[]
   phase: "signed-out" | "authorizing" | "verifying" | "signed-in"
   account: RsmAccount | null
   tenants: readonly RsmTenant[]
   tenantId: string | null
   permission: RsmPermission | null
+  /** Whether the account's managed default model is synced after sign-in. */
+  modelSync: boolean
+  /** The managed default model phase; carries no credential. */
+  model: RsmModelStatus
   /** Why the account is not verified, or why the last verification failed. */
   failure: RsmFailure | null
   /** The user signed out, but the server did not confirm revoking the native session. */
@@ -61,6 +100,7 @@ export type RsmWorkbenchAgent = {
   readonly description: string
   readonly avatar: string | null
   readonly tags: readonly string[]
+  readonly canChat: boolean
 }
 
 export type RsmWorkbench =
@@ -100,6 +140,7 @@ export type RsmPlatform = {
   cancelLogin(): Promise<RsmStatus>
   selectTenant(tenantId: string): Promise<RsmStatus>
   revalidate(): Promise<RsmStatus>
+  refreshModel(): Promise<RsmStatus>
   logout(): Promise<RsmStatus>
   /** Every snapshot the main process publishes, for every window. */
   onChanged(listener: (status: RsmStatus) => void): () => void

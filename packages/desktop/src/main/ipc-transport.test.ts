@@ -8,9 +8,11 @@ import { Transferable } from "effect/workers"
 import { omitUndefined } from "../shared/ipc-transport"
 import { EventRpcs, MenuCommandTriggered } from "../shared/ipc-rpc/events"
 import { FilesOpenFilePicker } from "../shared/ipc-rpc/files"
+import { RsmCancelLogin, RsmGetStatus, RsmLogin, RsmSetServer } from "../shared/ipc-rpc/rsm"
 import { emitIpcEvent } from "./ipc-events"
 import { eventHandlers } from "./ipc-handlers/events"
 import { IpcPortHandoff, IpcServerProtocolLive } from "./ipc-transport"
+import { createRsmBroker } from "./rsm/broker"
 
 describe("desktop RPC transport", () => {
   test("decodes renderer payloads whose optional fields are undefined", async () => {
@@ -55,6 +57,57 @@ describe("desktop RPC transport", () => {
       nested: [{ keep: null }],
       count: 0,
     })
+  })
+
+  test("returns account snapshots over RPC before launch permissions are loaded", async () => {
+    const opened = Promise.withResolvers<string>()
+
+    const broker = createRsmBroker({
+      endpoints: () => [],
+      openExternal: async (url) => opened.resolve(url),
+      onChange: () => undefined,
+    })
+
+    const rpcs = RpcGroup.make(RsmGetStatus, RsmSetServer, RsmLogin, RsmCancelLogin)
+
+    const handlers = rpcs.toLayer({
+      RsmGetStatus: () => Effect.sync(() => broker.status()),
+      RsmSetServer: ({ origin }) => Effect.sync(() => broker.setServer(origin)),
+      RsmLogin: () => Effect.sync(() => broker.login()),
+      RsmCancelLogin: () => Effect.sync(() => broker.cancelLogin()),
+    })
+
+    const runtime = ManagedRuntime.make(
+      RpcServer.layer(rpcs).pipe(Layer.provide(handlers), Layer.provideMerge(IpcServerProtocolLive)),
+    )
+
+    const channel = new MessageChannel()
+    const handoff = await runtime.runPromise(IpcPortHandoff)
+    handoff.bind(sender(1), serverPort(channel.port1))
+
+    try {
+      const requests = [
+        { tag: "RsmGetStatus", payload: null, phase: "signed-out" },
+        { tag: "RsmSetServer", payload: { origin: "https://login.example.test" }, phase: "signed-out" },
+        { tag: "RsmLogin", payload: null, phase: "authorizing" },
+      ]
+
+      for (const [id, request] of requests.entries()) {
+        const result = await call(channel.port2, id, request.tag, request.payload)
+        expect(result.exit).toMatchObject(success({ phase: request.phase }))
+
+        if (!Predicate.isTagged(result.exit, "Success")) throw new Error("Account snapshot could not be encoded")
+        // Absent means still loading; an empty array would incorrectly report completed permission loading.
+        expect(result.exit.value).not.toHaveProperty("launchPermissions")
+      }
+
+      expect(new URL(await opened.promise).origin).toBe("https://login.example.test")
+      expect((await call(channel.port2, 3, "RsmCancelLogin", null)).exit).toMatchObject(success({ phase: "signed-out" }))
+    } finally {
+      broker.dispose()
+      channel.port2.close()
+      await runtime.dispose()
+    }
   })
 
   test("keeps multiple renderer ports independent", async () => {

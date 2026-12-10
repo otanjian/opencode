@@ -7,6 +7,7 @@ import { ResizeHandle } from "@opencode/ui/resize-handle"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { prefersReducedMotion } from "@opencode/ui/motion"
 import { Titlebar } from "@/shell/titlebar/titlebar"
+import { SidebarAccount } from "@/shell/titlebar/sidebar-account"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ToastRegion } from "@/shell/notifications/toast"
 import { createTipToasts } from "@/tips/model"
@@ -43,7 +44,10 @@ export default function Layout(props: ParentProps) {
   const account = createRsmAccount()
 
   return (
-    <Show when={rsmGateStage(account.status()) !== "none"} fallback={<MainShell>{props.children}</MainShell>}>
+    <Show
+      when={account.available() && rsmGateStage(account.status()) !== "none"}
+      fallback={<MainShell>{props.children}</MainShell>}
+    >
       <RsmLoginGate />
     </Show>
   )
@@ -419,6 +423,9 @@ function MainShell(props: ParentProps) {
           Last in order, so it stays below a bottom titlebar (also order-last, but earlier in the DOM). */}
       <div data-slot="composer-touch-bar-mount" class="order-last shrink-0" />
       <PluginSlot at="window.bottom" input={{}} />
+      <Show when={!verticalTabs() || !preferences.appearance.sidebarOpen()}>
+        <SidebarAccount compact />
+      </Show>
       <ToastRegion />
       <UploadToastHost />
     </div>

@@ -1,6 +1,16 @@
 .sidebar-account {
   flex-shrink: 0;
   margin-top: 8px;
+
+  &[data-compact] {
+    align-self: flex-start;
+    max-width: min(240px, 100%);
+    margin: 0 8px 4px;
+
+    .sidebar-account-trigger {
+      height: 32px;
+    }
+  }
 }
 
 .sidebar-account-trigger {

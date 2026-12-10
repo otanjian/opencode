@@ -7,17 +7,8 @@ import type { RsmStatus } from "@/runtime/platform/rsm"
 import { createRsmAccount, rsmFailureKey } from "@/runtime/rsm/account"
 import "./login-gate.css"
 
-/**
- * Whether the account gate owns the window.
- *
- * The gate appears the moment the app opens, before any session exists, and only when the enterprise account is
- * enabled: every other build renders the workspace as it always did. A sign-out, a refused authorization and a
- * tenant that still has to be chosen are all states of the same screen, not errors to explain away elsewhere.
- */
 export function rsmGateStage(status: RsmStatus | undefined): "none" | "login" | "tenant" {
-  if (!status?.enabled) return "none"
-
-  if (status.phase !== "signed-in") return "login"
+  if (status?.phase !== "signed-in") return "login"
 
   // A single tenant is selected without asking; several need the user's choice before tenant work starts.
   if (!status.account?.mustChangePassword && status.tenants.length > 1 && !status.tenantId) return "tenant"
@@ -26,7 +17,7 @@ export function rsmGateStage(status: RsmStatus | undefined): "none" | "login" | 
 }
 
 /**
- * The first screen of the desktop app in enterprise mode.
+ * The first screen of the desktop app.
  *
  * The password is typed into the system browser on the server's own origin, so this window never sees a credential.
  * The browser round trip returns through the loopback listener in the main process; the published snapshot is what

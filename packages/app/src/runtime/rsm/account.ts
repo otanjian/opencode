@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, onMount } from "solid-js"
 import { usePlatform } from "@/runtime/platform/platform"
-import type { RsmFailure, RsmStatus } from "@/runtime/platform/rsm"
+import type { RsmFailure, RsmModelFailure, RsmStatus } from "@/runtime/platform/rsm"
 
 /**
  * The account view's state: the last snapshot the main process published, and the calls that change it.
@@ -60,6 +60,7 @@ export function createRsmAccount() {
     cancel: () => rsm && perform(() => rsm.cancelLogin()),
     selectTenant: (tenantId: string) => rsm && perform(() => rsm.selectTenant(tenantId)),
     revalidate: () => rsm && perform(() => rsm.revalidate()),
+    refreshModel: () => rsm && perform(() => rsm.refreshModel()),
     signOut: () => rsm && perform(() => rsm.logout()),
   }
 }
@@ -70,6 +71,19 @@ export type RsmAccountStore = ReturnType<typeof createRsmAccount>
 export function rsmFailureKey(failure: RsmFailure) {
   return rsmFailureKeys[failure.code]
 }
+
+/** The copy for a managed model failure, shared by the account settings and the model picker. */
+export function rsmModelFailureKey(failure: RsmModelFailure) {
+  return rsmModelFailureKeys[failure.code]
+}
+
+const rsmModelFailureKeys = {
+  "model-forbidden": "settings.account.model.failure.model-forbidden",
+  "model-unavailable": "settings.account.model.failure.model-unavailable",
+  "model-protocol-unsupported": "settings.account.model.failure.model-protocol-unsupported",
+  "model-invalid": "settings.account.model.failure.model-invalid",
+  "model-network": "settings.account.model.failure.model-network",
+} as const
 
 const rsmFailureKeys = {
   "authorization-cancelled": "settings.account.failure.authorization-cancelled",

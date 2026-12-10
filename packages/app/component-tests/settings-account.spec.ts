@@ -27,6 +27,33 @@ test("shows a platform administrator whose tenant returned no role permission it
   await expect(component.locator(".settings-account-permission")).toHaveCount(0)
 })
 
+test("shows the managed default model as it loads and after it is ready", async ({ mount }) => {
+  const loading = await mount("app-dialog-settings--enterprise-account-model-loading")
+
+  await expect(loading.getByText("Reading the default model…")).toBeVisible()
+  await expect(loading.locator('[data-action="settings-rsm-model-refresh"]')).toBeDisabled()
+
+  const ready = await mount("app-dialog-settings--enterprise-account-model-ready")
+
+  await expect(
+    ready.getByText("Using Synthetic DeepSeek / Synthetic DeepSeek Chat from the enterprise account."),
+  ).toBeVisible()
+  await expect(ready.locator('[data-action="settings-rsm-model-refresh"]')).toHaveText("Refresh")
+})
+
+test("keeps the account signed in when the model distribution is refused", async ({ mount }) => {
+  const component = await mount("app-dialog-settings--enterprise-account-model-failed")
+
+  await expect(component.getByText("@member")).toBeVisible()
+  await expect(
+    component.getByText("The managed default model is unavailable. Configured manual models still work."),
+  ).toBeVisible()
+  await expect(
+    component.getByText("The server does not allow distributing this model's key to the desktop."),
+  ).toBeVisible()
+  await expect(component.locator('[data-action="settings-rsm-model-refresh"]')).toHaveText("Retry")
+})
+
 test("shows the password change that blocks the tenant read", async ({ mount }) => {
   const component = await mount("app-dialog-settings--enterprise-account-restricted")
 

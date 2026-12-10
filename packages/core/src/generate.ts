@@ -336,6 +336,7 @@ function resolutionError(ref: Model.Ref | undefined, type: Model.Type, error: Mo
     case "SessionRunnerModel.ModelInitializationError":
     case "SessionRunnerModel.UnresolvedProviderVariablesError":
     case "SessionRunnerModel.UnsupportedCompactionError":
+    case "SessionRunnerModel.ManagedModelUnavailableError":
       return new InvalidRequestError({ message: error.message, field: "model" })
     default:
       return absurd<never>(error)

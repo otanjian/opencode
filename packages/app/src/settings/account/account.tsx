@@ -3,7 +3,7 @@ import { Select } from "@opencode/ui/select"
 import { Component, createMemo, For, Match, Show, Switch } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { RsmPermission } from "@/runtime/platform/rsm"
-import { rsmFailureKey, type RsmAccountStore } from "@/runtime/rsm/account"
+import { rsmFailureKey, rsmModelFailureKey, type RsmAccountStore } from "@/runtime/rsm/account"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import "@/settings/settings.css"
@@ -13,6 +13,13 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
   const language = useLanguage()
   const status = () => props.account.status()
   const permission = createMemo(() => status()?.permission)
+  const model = () => status()?.model
+
+  const modelFailure = () => {
+    const current = model()
+
+    return current?.status === "failed" ? current.failure : undefined
+  }
 
   const verifiedPermissions = createMemo(() => {
     const current = permission()
@@ -116,6 +123,29 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
                 </Show>
               </SettingsRow>
 
+              <Show when={status()?.modelSync}>
+                <SettingsRow
+                  align="start"
+                  title={language.t("settings.account.model")}
+                  description={modelText()}
+                >
+                  <div class="settings-account-actions">
+                    <Button
+                      data-action="settings-rsm-model-refresh"
+                      variant="outline"
+                      disabled={model()?.status === "loading" || permission()?.status !== "verified"}
+                      onClick={props.account.refreshModel}
+                    >
+                      {language.t(
+                        model()?.status === "failed"
+                          ? "settings.account.modelRetry"
+                          : "settings.account.modelRefresh",
+                      )}
+                    </Button>
+                  </div>
+                </SettingsRow>
+              </Show>
+
               <SettingsRow
                 align="start"
                 title={language.t("settings.account.permissions")}
@@ -137,6 +167,9 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
           <Show when={status()?.account?.mustChangePassword}>
             <p class="settings-account-notice">{language.t("settings.account.passwordChange")}</p>
           </Show>
+          <Show when={modelFailure()}>
+            {(failure) => <p class="settings-account-notice">{language.t(rsmModelFailureKey(failure()))}</p>}
+          </Show>
           <Show when={status()?.failure}>
             {(failure) => <p class="settings-account-notice">{language.t(rsmFailureKey(failure()))}</p>}
           </Show>
@@ -147,6 +180,33 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
       </div>
     </>
   )
+
+  function modelText() {
+    const current = model()
+
+    if (!current || current.status === "idle") return language.t("settings.account.modelIdle")
+
+    if (current.status === "loading")
+      return current.providerName && current.modelName
+        ? language.t("settings.account.modelRefreshing", {
+            provider: current.providerName,
+            model: current.modelName,
+          })
+        : language.t("settings.account.modelLoading")
+
+    if (current.status === "ready")
+      return language.t("settings.account.modelReady", {
+        provider: current.providerName,
+        model: current.modelName,
+      })
+
+    return current.providerName && current.modelName
+      ? language.t("settings.account.modelFailedUsingPrevious", {
+          provider: current.providerName,
+          model: current.modelName,
+        })
+      : language.t("settings.account.modelFailed")
+  }
 
   function permissionText(current: RsmPermission | null | undefined) {
     if (!current) return language.t("settings.account.permissionsUnavailable")

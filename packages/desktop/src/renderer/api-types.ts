@@ -104,6 +104,7 @@ export type ElectronAPI = {
     cancelLogin(): Promise<RsmStatus>
     selectTenant(tenantId: string): Promise<RsmStatus>
     revalidate(): Promise<RsmStatus>
+    refreshModel(): Promise<RsmStatus>
     logout(): Promise<RsmStatus>
     onChanged(cb: (status: RsmStatus) => void): () => void
   }

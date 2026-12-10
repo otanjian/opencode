@@ -4,10 +4,11 @@ import { rsmClientID, rsmDefaultOrigin } from "../../shared/ipc-rpc/rsm"
 export const enterpriseFlag = "rsm_desktop"
 
 /**
- * Whether the enterprise account was enabled by this build or explicitly at runtime.
+ * Whether enterprise settings were enabled by this build or explicitly at runtime.
  *
  * Ordinary builds keep the opt-in-only flag off, including with `OPENCODE_FLAGS=all`. Enterprise builds carry their
  * own default; a runtime `-rsm_desktop` always turns it off, even when the positive flag is also present.
+ * Desktop sign-in is independent of the optional enterprise settings.
  */
 export function enterpriseEnabled(flags: string | undefined, bundledDefault = false) {
   const tokens = (flags ?? "")
@@ -16,6 +17,36 @@ export function enterpriseEnabled(flags: string | undefined, bundledDefault = fa
     .filter(Boolean)
 
   return !tokens.includes(`-${enterpriseFlag}`) && (bundledDefault || tokens.includes(enterpriseFlag))
+}
+
+/**
+ * Whether the desktop syncs the account's managed default model.
+ *
+ * The flag follows the repository defaults: on in local and dev builds, off in releases, overridable through
+ * `OPENCODE_FLAGS` like every other flag. It is independent of `rsm_desktop`, which only reveals enterprise settings.
+ */
+export function modelSyncEnabled(env: NodeJS.ProcessEnv, channel?: string) {
+  const tokens = (env.OPENCODE_FLAGS ?? "")
+    .split(",")
+    .map((token) => token.trim())
+    .filter(Boolean)
+
+  if (tokens.includes("-rsm_model_sync")) return false
+
+  if (tokens.includes("rsm_model_sync") || tokens.includes("all")) return true
+
+  const build = channel ?? env.OPENCODE_CHANNEL ?? desktopChannel()
+
+  return build === "local" || build === "dev"
+}
+
+/** The channel electron-vite embeds in the main bundle; absent when this module runs outside the desktop build. */
+function desktopChannel(): string | undefined {
+  try {
+    return import.meta.env?.OPENCODE_CHANNEL
+  } catch {
+    return undefined
+  }
 }
 
 /**

@@ -1,4 +1,8 @@
 import { Schema } from "effect"
+import { RsmModel } from "./rsm-model.js"
+
+// General-purpose tools use the desktop user's local permissions, independently of the enterprise tool catalog.
+export const RsmLocalTools = ["read", "write", "edit", "patch", "grep", "glob", "shell"] as const
 
 export const RsmIntent = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("model") }),
@@ -31,10 +35,14 @@ export type RsmBinding = typeof RsmBinding.Type
 export const RsmParentMessage = Schema.Union([
   Schema.Struct({ type: Schema.Literal("bind"), binding: RsmBinding }),
   Schema.Struct({ type: Schema.Literal("model"), model: Schema.NonEmptyString }),
+  // `null` releases the managed credential without ending the service; a running request keeps the snapshot it took.
+  Schema.Struct({ type: Schema.Literal("model-config"), config: Schema.NullOr(RsmModel.Managed) }),
   Schema.Struct({ type: Schema.Literal("decision"), id: Schema.String, allowed: Schema.Boolean }),
 ])
 export const RsmChildMessage = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("channel-ready") }),
   Schema.Struct({ type: Schema.Literal("model-ready") }),
   Schema.Struct({ type: Schema.Literal("bound") }),
+  Schema.Struct({ type: Schema.Literal("model-config-applied") }),
   Schema.Struct({ type: Schema.Literal("authorize"), id: Schema.String, intent: RsmIntent }),
 ])

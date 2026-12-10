@@ -42,6 +42,7 @@ function gatePlatform(initial: RsmStatus, next?: (status: RsmStatus) => RsmStatu
       cancelLogin: respond,
       selectTenant: respond,
       revalidate: respond,
+      refreshModel: respond,
       logout: respond,
       onChanged: (listener) => {
         listeners.add(listener)
@@ -74,6 +75,8 @@ const signedOut: RsmStatus = {
   tenants: [],
   tenantId: null,
   permission: null,
+  modelSync: true,
+  model: { status: "idle" },
   failure: null,
   remoteLogoutUnconfirmed: false,
 }

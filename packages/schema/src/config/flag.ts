@@ -38,7 +38,9 @@ export const registry = {
   rich_media:
     "In the TUI, show videos inline, in a fullscreen viewer and in picture-in-picture, and attach videos to prompts.",
   rsm_desktop:
-    "Opt the RDAI desktop into the rsmagent enterprise account: browser sign-in, tenant selection and the tenant's role permission summary. Off unless named explicitly; `all` does not enable it.",
+    "Enable enterprise account settings on the RDAI desktop. Desktop sign-in is available independently.",
+  rsm_model_sync:
+    "After sign-in, sync the account's allowed default model and its API key into the local session runtime. On in local and dev builds, off in releases.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 

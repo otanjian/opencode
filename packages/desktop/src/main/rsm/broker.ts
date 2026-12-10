@@ -1,4 +1,5 @@
 import type { RsmIntent } from "@opencode/schema/rsm-runtime"
+import type { RsmModel } from "@opencode/schema/rsm-model"
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -12,6 +13,7 @@ import {
   exchangeCode,
   readAccount,
   readAgentAvatar,
+  readModelConfig,
   readPermissions,
   readWorkbench,
   readRuntimeInstance,
@@ -23,6 +25,7 @@ import {
   revokeSession,
 } from "./client"
 import { initialState, snapshot, transition, type Command, type Event } from "./machine"
+import { AgentAccess } from "./agent-access"
 import { enterpriseEnabled, parseEnterpriseOrigin, resolveEnterpriseClientID, resolveEnterpriseOrigin } from "./mode"
 
 /** The loopback host the redirect must come back to; the literal address keeps `localhost` resolution out of it. */
@@ -47,6 +50,21 @@ export type RsmBrokerOptions = {
   readonly onChange: (status: RsmStatus) => void
   /** How long the whole browser round trip may take; the default is the production bound. */
   readonly authorizeTimeoutMs?: number
+  /** Whether the managed default model is synced into local runtimes after sign-in. */
+  readonly modelSync?: boolean
+  /** Installs or releases the in-memory snapshot in every local service; never persisted. */
+  readonly modelConfig?: (config: RsmModel.Managed | null) => void
+  /** The account's own ordinary service; it starts once a snapshot is active and stops when it is released. */
+  readonly account?: {
+    start(identity: {
+      readonly origin: string
+      readonly instanceId: string
+      readonly userId: string
+      readonly tenantId: string
+    }): Promise<boolean>
+    stop(): void
+    endpoint(): { readonly url: string; readonly directory: string; readonly name: string } | undefined
+  }
 }
 
 /** A request the renderer may not make in the current state, reported to it by code. */
@@ -79,22 +97,41 @@ export function createRsmBroker(options: RsmBrokerOptions) {
   // The sign-in screen may point the window at another environment before it signs in; nothing else re-aims it.
   let origin = resolveEnterpriseOrigin(process.env)
   const clientId = resolveEnterpriseClientID(process.env)
-  let state = initialState(enterpriseEnabled(process.env.OPENCODE_FLAGS, import.meta.env.OPENCODE_RSM_DESKTOP === true))
+  const enterprise = enterpriseEnabled(process.env.OPENCODE_FLAGS, import.meta.env.OPENCODE_RSM_DESKTOP === true)
+  const modelSync = options.modelSync === true
+  let state = initialState()
   let pending: Pending | undefined
   let request: AbortController | undefined
+  let modelRequest: AbortController | undefined
 
   let agentScope = new AbortController()
+  let access: AgentAccess.State = { status: "idle" }
   const actions = new Map<string, Promise<RsmAgentResult>>()
 
-  const status = (): RsmStatus => ({
-    ...snapshot(state),
-    origin,
-    runtimes: options.endpoints?.(),
-    installed:
-      state.status === "signed-in" && state.permission.status === "verified" && state.tenantId
-        ? (options.installations?.summaries({ origin, userId: state.account.userId, tenantId: state.tenantId }) ?? [])
-        : [],
-  })
+  const status = (): RsmStatus => {
+    const accountRuntime = state.status === "signed-in" ? options.account?.endpoint() : undefined
+
+    const value = {
+      ...snapshot(state),
+      enabled: enterprise,
+      origin,
+      modelSync,
+      runtimes: [
+        ...(options.endpoints?.() ?? []),
+        ...(accountRuntime ? [{ key: "rsm-account", ...accountRuntime }] : []),
+      ],
+      installed:
+        state.status === "signed-in" && state.permission.status === "verified" && state.tenantId
+          ? (options.installations?.summaries({ origin, userId: state.account.userId, tenantId: state.tenantId }) ?? [])
+          : [],
+    }
+
+    const launchPermissions = AgentAccess.snapshot(access)
+
+    if (launchPermissions === undefined) return value
+
+    return { ...value, launchPermissions }
+  }
 
   const publish = () => options.onChange(status())
 
@@ -103,14 +140,34 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
     if (next.state === state) return
 
-    if (state.status === "signed-in") {
+    // Model progress never ends an enterprise Agent. Only the session identity (logout, token, account or tenant)
+    // invalidates the scope that launched them; a permission refresh resets the launch projection instead.
+    if (
+      state.status === "signed-in" &&
+      (next.state.status !== "signed-in" ||
+        state.token !== next.state.token ||
+        state.account.userId !== next.state.account.userId ||
+        state.tenantId !== next.state.tenantId)
+    ) {
       agentScope.abort()
       agentScope = new AbortController()
+      access = AgentAccess.transition(access, { type: "reset" })
+    } else if (state.status === "signed-in" && next.state.status === "signed-in" && state.permission !== next.state.permission) {
+      access = AgentAccess.transition(access, { type: "reset" })
     }
 
     state = next.state
-    publish()
+
+    if (event.type === "permissions.received" && state.status === "signed-in") {
+      access = AgentAccess.transition(access, { type: "load", attempt: state.attempt })
+      void loadLaunchPermissions(state.attempt, state.token, event.tenantId, agentScope.signal)
+
+      // Kept separate from account validation: model failure does not sign the account out or block other work.
+      if (modelSync) dispatch({ type: "model.sync-requested" })
+    }
+
     next.commands.forEach(execute)
+    publish()
   }
 
   const execute = (command: Command) => {
@@ -118,6 +175,10 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     else if (command.type === "cancel-authorization") cancelAuthorization(command.attempt, command.token)
     else if (command.type === "read-account") void loadAccount(command.attempt, command.token)
     else if (command.type === "read-permissions") void loadPermissions(command.attempt, command.token, command.tenantId)
+    else if (command.type === "read-model") void loadModel(command.attempt, command.token, command.tenantId)
+    else if (command.type === "cancel-model") abortModel()
+    else if (command.type === "apply-model") applyModel(command.config)
+    else if (command.type === "clear-model") clearModel()
     else void revoke(command.attempt, command.token)
   }
 
@@ -305,14 +366,109 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     else dispatch({ type: "permissions.failed", attempt, tenantId, failure: result.failure })
   }
 
+  /** Aborts only the model read, never the account request an unrelated transition may be waiting on. */
+  function abortModel() {
+    modelRequest?.abort()
+    modelRequest = undefined
+  }
+
+  async function loadModel(attempt: number, token: string, tenantId: string) {
+    abortModel()
+    const controller = new AbortController()
+    modelRequest = controller
+
+    const result = await readModelConfig({ origin, token, tenantId, signal: controller.signal })
+
+    if (modelRequest === controller) modelRequest = undefined
+
+    // A superseded or cancelled read never touches the state that replaced it.
+    if (state.status !== "signed-in" || state.modelAttempt !== attempt) return
+
+    if (result.status === "ready") {
+      dispatch({ type: "model.received", attempt, tenantId, config: result.config })
+
+      return
+    }
+
+    if (result.status === "expired") {
+      // The native session ended: the account path decides how to sign out, and clearing releases the model.
+      dispatch({ type: "account.failed", attempt, failure: { code: "session-expired" } })
+
+      return
+    }
+
+    dispatch({ type: "model.failed", attempt, tenantId, failure: result.failure })
+  }
+
+  function applyModel(config: RsmModel.Managed) {
+    options.modelConfig?.(config)
+    void options.account
+      ?.start({
+        origin,
+        instanceId: config.instance_id,
+        userId: config.user_id,
+        tenantId: config.tenant_id,
+      })
+      .catch(() => false)
+  }
+
+  function clearModel() {
+    options.modelConfig?.(null)
+    options.account?.stop()
+  }
+
   async function revoke(attempt: number, token: string) {
     const confirmed = await revokeSession({ origin, token })
     dispatch({ type: "logout.settled", attempt, confirmed })
   }
 
-  function requireSignIn() {
-    if (state.status === "disabled") throw new RsmBrokerError("disabled")
+  async function loadLaunchPermissions(attempt: number, token: string, tenantId: string, signal: AbortSignal) {
+    if (state.status !== "signed-in") return
+    const scope = { origin, userId: state.account.userId, tenantId }
+    const installed = options.installations?.list(scope) ?? {}
 
+    const instance = options.runtime
+      ? await readRuntimeInstance(origin, token, signal)
+      : ({ status: "runtime-missing" } as const)
+
+    const grants = new Map(
+      await Promise.all(
+        Object.entries(installed).map(async ([id, revision]): Promise<[string, AgentAccess.Grant]> => {
+          if (instance.status !== "ready") return [id, instance]
+          const input = { ...scope, id, action: "launch" } as const
+          const manifest = options.installations?.get(scope, id)?.manifest
+
+          const resource = manifest
+            ? { status: "ready" as const, manifest }
+            : await readAgentManifest(input, token, instance.instanceId, signal)
+
+          if (resource.status !== "ready") return [id, resource]
+
+          if (
+            revision !== JSON.stringify([instance.instanceId, resource.manifest.manifest_revision]) ||
+            resource.manifest.instance_id !== instance.instanceId
+          )
+            return [id, { status: "changed" }]
+          const refusal = await authorizeAgentLaunch(input, token, resource.manifest, signal)
+
+          return [id, refusal ?? resource]
+        }),
+      ),
+    )
+
+    if (signal.aborted) return
+
+    if (instance.status === "expired" || [...grants.values()].some((grant) => grant.status === "expired")) {
+      dispatch({ type: "account.failed", attempt: state.attempt, failure: { code: "session-expired" } })
+
+      return
+    }
+
+    access = AgentAccess.transition(access, { type: "loaded", attempt, grants })
+    publish()
+  }
+
+  function requireSignIn() {
     if (state.status !== "signed-in") throw new RsmBrokerError("not-signed-in")
   }
 
@@ -328,36 +484,31 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       session.tenantId !== input.tenantId
     )
       return { status: "forbidden" }
-    const instance = await readRuntimeInstance(origin, session.token, signal)
-
-    if (signal.aborted) return { status: "forbidden" }
-
-    if (instance.status !== "ready") return instance
 
     if (!options.runtime || !options.installations) return { status: "runtime-missing" }
+
+    const permissions = access
+
+    if (permissions.status !== "ready") return { status: "forbidden" }
     const installed = input.action === "launch" ? options.installations.get(input, input.id) : undefined
 
     if (input.action === "launch" && !installed) return { status: "missing" }
 
-    const resource = installed?.manifest
-      ? { status: "ready" as const, manifest: installed.manifest }
-      : await readAgentManifest(input, session.token, instance.instanceId, signal)
+    // Launch uses the login snapshot. Installing a new definition still negotiates its distribution.
+    const resource =
+      input.action === "launch"
+        ? (AgentAccess.grant(permissions, input.id) ?? { status: "forbidden" as const })
+        : await readInstallManifest(input, session.token, signal)
 
     if (signal.aborted) return { status: "forbidden" }
 
     if (resource.status !== "ready") return resource
 
-    const revision = JSON.stringify([instance.instanceId, resource.manifest.manifest_revision])
-
-    if (input.action === "launch") {
-      if (installed?.revision !== revision || resource.manifest.instance_id !== instance.instanceId)
-        return { status: "changed" }
-      const refusal = await authorizeAgentLaunch(input, session.token, resource.manifest, signal)
-
-      if (signal.aborted) return { status: "forbidden" }
-
-      if (refusal) return refusal
-    }
+    if (
+      installed &&
+      installed.revision !== JSON.stringify([resource.manifest.instance_id, resource.manifest.manifest_revision])
+    )
+      return { status: "changed" }
 
     const activate = options.runtime
 
@@ -382,6 +533,21 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
       if (saved.status !== "ready") return saved
       options.installations.save(input, resource.manifest)
+
+      if (input.action === "install") {
+        const refusal = await authorizeAgentLaunch(input, session.token, resource.manifest, signal)
+
+        if (signal.aborted) return { status: "forbidden" }
+
+        if (refusal?.status === "expired") return refusal
+        access = AgentAccess.transition(access, {
+          type: "installed",
+          attempt: permissions.attempt,
+          id: input.id,
+          grant: refusal ?? resource,
+        })
+      }
+
       publish()
 
       if (input.action === "install") return saved
@@ -456,8 +622,6 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     },
 
     setServer(raw: string): RsmStatus {
-      if (state.status === "disabled") throw new RsmBrokerError("disabled")
-
       // A live attempt or session belongs to the origin that issued it; switching underneath would verify against
       // the wrong server.
       if (state.status === "signed-in" || state.status === "authorizing") throw new RsmBrokerError("session-active")
@@ -475,7 +639,6 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     },
 
     login(): RsmStatus {
-      if (state.status === "disabled") throw new RsmBrokerError("disabled")
       dispatch({ type: "login.requested" })
 
       return status()
@@ -504,9 +667,16 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       return status()
     },
 
-    logout(): RsmStatus {
-      if (state.status === "disabled") throw new RsmBrokerError("disabled")
+    refreshModel(): RsmStatus {
+      requireSignIn()
 
+      if (!modelSync) throw new RsmBrokerError("disabled")
+      dispatch({ type: "model.refresh-requested" })
+
+      return status()
+    },
+
+    logout(): RsmStatus {
       if (state.status !== "signed-in" && state.status !== "authorizing") throw new RsmBrokerError("not-signed-in")
       dispatch({ type: "logout.requested" })
 
@@ -516,6 +686,8 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     dispose() {
       agentScope.abort()
       abortRequest()
+      abortModel()
+      clearModel()
       const active = pending
 
       if (!active) return
@@ -528,6 +700,14 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 }
 
 export type RsmBroker = ReturnType<typeof createRsmBroker>
+
+async function readInstallManifest(input: RsmAgentRequest, token: string, signal: AbortSignal) {
+  const instance = await readRuntimeInstance(input.origin, token, signal)
+
+  if (instance.status !== "ready") return instance
+
+  return readAgentManifest(input, token, instance.instanceId, signal)
+}
 
 function listen() {
   return new Promise<http.Server | undefined>((resolve) => {
