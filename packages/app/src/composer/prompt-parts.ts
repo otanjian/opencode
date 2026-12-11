@@ -50,7 +50,10 @@ export function composerText(state: ComposerState | undefined) {
 export function composerHolds(state: ComposerState | undefined) {
   if (!state) return false
 
-  return !!composerText(state) || state.current().some(isAttachment) || state.context.items().length > 0
+  return (
+    state.current().some((part) => part.type !== "text" || part.content.trim().length > 0) ||
+    state.context.items().length > 0
+  )
 }
 
 export function mergeAdjacentText(prompt: Prompt): Prompt {

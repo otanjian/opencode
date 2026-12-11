@@ -1,13 +1,7 @@
 import { Option, Schema } from "effect"
 import { createSignal, onCleanup, onMount } from "solid-js"
 import { usePlatform } from "@/runtime/platform/platform"
-import type {
-  RsmFailure,
-  RsmModelFailure,
-  RsmSapStatus,
-  RsmSapUpdate,
-  RsmStatus,
-} from "@/runtime/platform/rsm"
+import type { RsmFailure, RsmModelFailure, RsmSapStatus, RsmSapUpdate, RsmStatus } from "@/runtime/platform/rsm"
 
 /**
  * The account view's state: the last snapshot the main process published, and the calls that change it.
@@ -69,9 +63,7 @@ export function createRsmAccount() {
 
   // A rejected call (the state moved under the window) leaves the published snapshot as the truth.
   const perform = (action: () => Promise<RsmStatus>) => {
-    void action()
-      .then(setStatus)
-      .catch(refresh)
+    void action().then(setStatus).catch(refresh)
   }
 
   const refreshSap = () => {
@@ -82,7 +74,7 @@ export function createRsmAccount() {
       .catch(() => undefined)
   }
 
-  const performSap = (action: () => Promise<RsmSapStatus>): Promise<void> => {
+  const performSap = (action: () => Promise<RsmSapStatus>): Promise<boolean> => {
     setSapBusy(true)
     setSapError(undefined)
 
@@ -90,9 +82,13 @@ export function createRsmAccount() {
       .then(
         (next) => {
           setSap(next)
+
+          return true
         },
         (error) => {
           setSapError(sapErrorKey(error))
+
+          return false
         },
       )
       .finally(() => setSapBusy(false))
@@ -123,6 +119,7 @@ export type RsmAccountStore = ReturnType<typeof createRsmAccount>
 export type RsmSapErrorKey =
   | "settings.account.sap.invalid"
   | "settings.account.sap.unavailable"
+  | "settings.account.sap.secureStorageUnavailable"
   | "settings.account.sap.failed"
 
 const decodeSapFailure = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.optional(Schema.String) }))
@@ -135,6 +132,8 @@ export function sapErrorKey(error: unknown): RsmSapErrorKey {
   if (code === "sap-invalid") return "settings.account.sap.invalid"
 
   if (code === "sap-unavailable") return "settings.account.sap.unavailable"
+
+  if (code === "sap-secure-storage-unavailable") return "settings.account.sap.secureStorageUnavailable"
 
   return "settings.account.sap.failed"
 }

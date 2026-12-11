@@ -39,6 +39,7 @@ export const rsmErrorCodes = [
   "invalid-origin",
   "session-active",
   "sap-unavailable",
+  "sap-secure-storage-unavailable",
   "sap-invalid",
 ] as const
 

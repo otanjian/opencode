@@ -61,7 +61,7 @@ export const SettingsSap: Component<{ account: RsmAccountStore }> = (props) => {
     if (current && !draft()) setDraft(fromSettings(current.settings))
   })
 
-  const field = <Key extends keyof Draft,>(key: Key, value: Draft[Key]) =>
+  const field = <Key extends keyof Draft>(key: Key, value: Draft[Key]) =>
     setDraft((current) => current && { ...current, [key]: value })
 
   const number = (key: "abapPort" | "pyrfcPort" | "port", raw: string) => {
@@ -97,7 +97,9 @@ export const SettingsSap: Component<{ account: RsmAccountStore }> = (props) => {
 
     void props.account
       .saveSap(current.password.length > 0 ? { ...settings, password: current.password } : settings)
-      ?.then(() => setDraft((value) => value && { ...value, password: "" }))
+      ?.then((saved) => {
+        if (saved) setDraft((value) => value && { ...value, password: "" })
+      })
   }
 
   return (

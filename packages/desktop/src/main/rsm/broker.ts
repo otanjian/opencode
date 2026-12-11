@@ -12,7 +12,6 @@ import type {
   RsmStatus,
   RsmWorkbench,
 } from "../../shared/ipc-rpc/rsm"
-import { nativeT } from "../native/translations"
 import {
   AUTHORIZE_TIMEOUT_MS,
   authorizeURL,

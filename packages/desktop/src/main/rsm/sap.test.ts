@@ -5,8 +5,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
 import { RsmSapChanged } from "../../shared/ipc-rpc/events"
+import { RsmError } from "../../shared/ipc-rpc/rsm"
 import type { RuntimeManifest } from "./client"
 import { createSapMcp, SapError } from "./sap"
+import { sapDependencyCommand } from "./sap-command"
 
 const secret = {
   available: () => true,
@@ -71,10 +73,7 @@ test("only the matching agent receives the two gateways", async () => {
   const values = store()
   const sap = bridge(values)
 
-  await sap.write(
-    { root, enabled: true, abapPort: 9001, pyrfcPort: 9002 },
-    { restart: false },
-  )
+  await sap.write({ root, enabled: true, abapPort: 9001, pyrfcPort: 9002 }, { restart: false })
 
   expect(sap.status().settings.configured).toBe(true)
   expect(sap.status().servers.map((server) => server.url)).toEqual([
@@ -166,3 +165,90 @@ test.skipIf(process.platform === "win32")("starts both gateways and reports them
   await sleep(200)
   await rm(fake, { recursive: true, force: true })
 })
+
+test.each([" secret ", "  ", "\tsecret\n"])("preserves the exact SAP password %j", async (password) => {
+  const values = store()
+  const encrypted: string[] = []
+
+  const sap = createSapMcp({
+    get: values.get,
+    set: values.set,
+    flush: values.flush,
+    home,
+    secret: {
+      ...secret,
+      encrypt: (value) => {
+        encrypted.push(value)
+
+        return secret.encrypt(value)
+      },
+    },
+  })
+
+  await sap.write({ enabled: false, password }, { restart: false })
+  expect(encrypted).toEqual([password])
+  expect(sap.status().settings.hasPassword).toBe(true)
+})
+
+test.each([undefined, { ...secret, available: () => false }])(
+  "refuses to save credentials without OS encryption (%j)",
+  async (unavailable) => {
+    const values = store()
+    await bridge(values).write({ enabled: false, password: "previous" }, { restart: false })
+    const before = [...values.rows.entries()]
+    const sap = createSapMcp({ get: values.get, set: values.set, flush: values.flush, home, secret: unavailable })
+
+    const result = await sap.write({ password: "replacement" }, { restart: false }).catch((error) => error)
+    expect(result).toBeInstanceOf(SapError)
+
+    if (!(result instanceof SapError)) throw new Error("expected credential persistence refusal")
+    expect(result.code).toBe("sap-secure-storage-unavailable")
+    expect(Schema.decodeUnknownSync(RsmError)({ code: result.code, message: result.message }).code).toBe(result.code)
+    expect([...values.rows.entries()]).toEqual(before)
+  },
+)
+
+test("rejects old Base64 credentials without changing them during unrelated settings saves", async () => {
+  const values = store()
+  values.set(
+    "rsm-sap",
+    "config",
+    JSON.stringify({ enabled: false, passwordCipher: "plain:" + Buffer.from("old-password").toString("base64") }),
+  )
+  const sap = bridge(values)
+
+  expect(sap.status().settings.hasPassword).toBe(false)
+  await sap.write({ host: "sap.example" }, { restart: false })
+  expect(JSON.parse(values.get("rsm-sap", "config") ?? "{}").passwordCipher).toBe(
+    "plain:" + Buffer.from("old-password").toString("base64"),
+  )
+  expect(sap.status().settings.hasPassword).toBe(false)
+})
+
+test.each([
+  {
+    platform: "win32",
+    systemRoot: "C:\\Windows",
+    file: "C:\\Windows\\System32\\cmd.exe",
+    args: ["/d", "/s", "/c", "npm.cmd install --no-audit --no-fund"],
+  },
+  {
+    platform: "win32",
+    systemRoot: "D:\\Windows",
+    file: "D:\\Windows\\System32\\cmd.exe",
+    args: ["/d", "/s", "/c", "npm.cmd install --no-audit --no-fund"],
+  },
+  {
+    platform: "win32",
+    systemRoot: undefined,
+    file: "C:\\Windows\\System32\\cmd.exe",
+    args: ["/d", "/s", "/c", "npm.cmd install --no-audit --no-fund"],
+  },
+  { platform: "darwin", systemRoot: undefined, file: "npm", args: ["install", "--no-audit", "--no-fund"] },
+  { platform: "linux", systemRoot: undefined, file: "npm", args: ["install", "--no-audit", "--no-fund"] },
+] as const)(
+  "installs dependencies through the native command on $platform ($systemRoot)",
+  ({ platform, systemRoot, file, args }) => {
+    expect(sapDependencyCommand({ platform, systemRoot })).toEqual({ file, args })
+  },
+)

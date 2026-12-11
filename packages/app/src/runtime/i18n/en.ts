@@ -1988,6 +1988,7 @@ export const dict = {
   "settings.account.sap.state.external": "Already running",
   "settings.account.sap.invalid": "Those SAP settings are not valid.",
   "settings.account.sap.unavailable": "The SAP gateways are unavailable.",
+  "settings.account.sap.secureStorageUnavailable": "Secure credential storage is unavailable. Try saving again when it becomes available.",
   "settings.account.sap.failed": "The SAP settings could not be saved.",
 }
 

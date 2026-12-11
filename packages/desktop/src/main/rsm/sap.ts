@@ -5,6 +5,7 @@ import { connect } from "node:net"
 import path from "node:path"
 import type { RsmSapServer, RsmSapSettings, RsmSapStatus, RsmSapUpdate } from "../../shared/ipc-rpc/rsm"
 import type { RuntimeManifest } from "./client"
+import { sapDependencyCommand } from "./sap-command"
 
 /** The two gateways in the `rsmCode` checkout, keyed by the MCP server names the binding advertises. */
 export type SapServerID = "abap" | "pyrfc"
@@ -72,7 +73,7 @@ const DEFAULT_AGENTS = ["sap-assistant", "SAP智能普通助手", "智能普通�
 /** A configuration the renderer may not save, or a gateway it cannot start. */
 export class SapError extends Error {
   constructor(
-    readonly code: "sap-invalid" | "sap-unavailable",
+    readonly code: "sap-invalid" | "sap-unavailable" | "sap-secure-storage-unavailable",
     message?: string,
   ) {
     super(message ?? code)
@@ -180,21 +181,19 @@ export function createSapMcp(options: {
   function encrypt(password: string) {
     if (!password) return undefined
 
-    // Keychain-backed encryption is the normal path on macOS and Windows. The fallback keeps the value out of plain
-    // text at rest, but it is obfuscation, not encryption; `hasPassword` still reports what the user stored.
-    if (options.secret?.available()) return "safe:" + options.secret.encrypt(password)
+    if (!options.secret?.available()) throw new SapError("sap-secure-storage-unavailable")
 
-    return "plain:" + Buffer.from(password, "utf8").toString("base64")
+    return "safe:" + options.secret.encrypt(password)
   }
 
   function decrypt(cipher: string | undefined) {
     if (!cipher) return ""
 
     try {
-      if (cipher.startsWith("safe:"))
-        return options.secret?.available() ? options.secret.decrypt(cipher.slice(5)) : ""
+      if (cipher.startsWith("safe:")) return options.secret?.available() ? options.secret.decrypt(cipher.slice(5)) : ""
 
-      if (cipher.startsWith("plain:")) return Buffer.from(cipher.slice(6), "base64").toString("utf8")
+      // Older Base64 records are not secure credentials. Leave them untouched until the user saves a replacement,
+      // but never return their plaintext to a gateway or report them as an available password.
     } catch {
       return ""
     }
@@ -250,7 +249,11 @@ export function createSapMcp(options: {
     if (!config.enabled || !isRoot(config.root) || !appliesTo(config.agents, manifest)) return undefined
 
     return {
-      "sap-abap": { type: "remote", url: `http://127.0.0.1:${servers.abap.port || config.abapPort}/mcp`, codemode: false },
+      "sap-abap": {
+        type: "remote",
+        url: `http://127.0.0.1:${servers.abap.port || config.abapPort}/mcp`,
+        codemode: false,
+      },
       "sap-pyrfc": {
         type: "remote",
         url: `http://127.0.0.1:${servers.pyrfc.port || config.pyrfcPort}/mcp`,
@@ -386,7 +389,9 @@ export function createSapMcp(options: {
     mark(runtime, "starting", "Installing the sap-abap dependencies.")
 
     return new Promise<boolean>((resolve) => {
-      const child = spawn(process.platform === "win32" ? "npm.cmd" : "npm", ["install", "--no-audit", "--no-fund"], {
+      const command = sapDependencyCommand({ platform: process.platform, systemRoot: process.env.SystemRoot })
+
+      const child = spawn(command.file, command.args, {
         cwd: directory,
         env: process.env,
         stdio: ["ignore", "pipe", "pipe"],
@@ -465,7 +470,7 @@ export function createSapMcp(options: {
       mark(
         runtime,
         code === 0 ? "stopped" : "failed",
-        tail ? `${signal ?? `exit ${code}`}: ${tail}` : signal ?? `exit ${code}`,
+        tail ? `${signal ?? `exit ${code}`}: ${tail}` : (signal ?? `exit ${code}`),
       )
     })
 
@@ -509,13 +514,17 @@ export function createSapMcp(options: {
 
   function validate(root: string) {
     if (root.length > 0 && !isRoot(root))
-      throw new SapError("sap-invalid", "The rsmCode checkout must contain sap-connect/sap-abap and sap-connect/sap-pyrfc.")
+      throw new SapError(
+        "sap-invalid",
+        "The rsmCode checkout must contain sap-connect/sap-abap and sap-connect/sap-pyrfc.",
+      )
   }
 
   function port(value: number | undefined, fallback: number): number {
     if (value === undefined) return fallback
 
-    if (!Number.isInteger(value) || value < 1 || value > 65535) throw new SapError("sap-invalid", "Ports must be 1..65535.")
+    if (!Number.isInteger(value) || value < 1 || value > 65535)
+      throw new SapError("sap-invalid", "Ports must be 1..65535.")
 
     return value
   }
@@ -543,7 +552,7 @@ export function createSapMcp(options: {
       language: update.language?.trim() ?? previous.language,
       agents: agents.length > 0 ? agents : [...DEFAULT_AGENTS],
       // An absent password keeps the stored one; an empty string clears it.
-      passwordCipher: update.password === undefined ? stored().passwordCipher : encrypt(update.password.trim()),
+      passwordCipher: update.password === undefined ? stored().passwordCipher : encrypt(update.password),
     }
 
     options.set(NAMESPACE, KEY, JSON.stringify(next))

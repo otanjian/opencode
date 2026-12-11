@@ -3,7 +3,7 @@ import { Loader } from "@opencode/ui/loader"
 import { createMemo, createResource, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
-import { createRsmAccount } from "@/runtime/rsm/account"
+import { createRsmAccount, rsmFailureKey } from "@/runtime/rsm/account"
 import type { RsmAgentCatalog } from "@/runtime/platform/rsm"
 
 /**
@@ -33,7 +33,7 @@ export function useAgentCatalog() {
     ].join("\n")
   })
 
-  const [catalog, { refetch }] = createResource(identity, async (): Promise<RsmAgentCatalog> => {
+  const [catalog, { refetch: refreshCatalog }] = createResource(identity, async (): Promise<RsmAgentCatalog> => {
     const rsm = platform.rsm
 
     if (!rsm) return { status: "unavailable" }
@@ -53,19 +53,46 @@ export function useAgentCatalog() {
     return value && value.status !== "ready" ? value.status : undefined
   })
 
+  const errorKey = createMemo(() => {
+    const permission = account.status()?.permission
+
+    if (permission?.status === "failed") return rsmFailureKey(permission.failure)
+
+    if (permission?.status === "unavailable")
+      return permission.reason === "password-change"
+        ? "settings.account.permissionsPassword"
+        : "settings.account.permissionsUnavailable"
+
+    if (!permission) return "settings.account.permissionsUnavailable"
+
+    return catalogFailureKeys[failure() ?? "failed"]
+  })
+
   const state = createMemo<"loading" | "signin" | "failed" | "ready">(() => {
     const status = account.status()
 
-    if (status === undefined || catalog.loading) return "loading"
+    if (!platform.rsm) return "signin"
+
+    if (status === undefined) return "loading"
 
     if (!status.account || status.phase !== "signed-in" || !status.tenantId) return "signin"
 
-    if (status.permission?.status !== "verified" || catalog() === undefined) return "loading"
+    if (status.permission?.status === "loading") return "loading"
+
+    if (status.permission?.status !== "verified") return "failed"
+
+    if (catalog.loading || catalog() === undefined) return "loading"
 
     return catalog()?.status === "ready" ? "ready" : "failed"
   })
 
-  return { catalog, agents, failure, state, refetch, account }
+  const refetch = () => {
+    if (account.status()?.permission?.status !== "verified") return account.revalidate()
+
+    return refreshCatalog()
+  }
+
+  return { catalog, agents, failure, errorKey, state, refetch, account }
 }
 
 /** The copy for a catalog that the main process could not answer. */
@@ -90,7 +117,7 @@ export function CatalogFallback(props: { source: ReturnType<typeof useAgentCatal
         fallback={<p class="agent-catalog-empty">{language.t("agentsTools.catalog.serverRequired")}</p>}
       >
         <div class="agent-catalog-empty">
-          <p role="status">{language.t(catalogFailureKeys[props.source.failure() ?? "failed"])}</p>
+          <p role="status">{language.t(props.source.errorKey())}</p>
           <Button size="small" onClick={() => void props.source.refetch()}>
             {language.t("common.retry")}
           </Button>
