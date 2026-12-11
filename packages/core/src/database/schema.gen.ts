@@ -226,6 +226,22 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`sync_session\` (
+          \`session_id\` text PRIMARY KEY,
+          \`revision\` integer NOT NULL,
+          \`acked_revision\` integer DEFAULT 0 NOT NULL,
+          \`deleted\` integer DEFAULT false NOT NULL,
+          \`data\` text NOT NULL
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`sync_source\` (
+          \`id\` integer PRIMARY KEY,
+          \`source_id\` text NOT NULL,
+          \`identity\` text NOT NULL
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`blob_ref\` (
           \`session_id\` text NOT NULL,
           \`message_id\` text NOT NULL,

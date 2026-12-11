@@ -24,11 +24,19 @@ export function createHomeController() {
   const pluginServers = usePluginServers()
   const sessions = createProjectSessionActions()
 
-  const env = createMemo(
-    (): HomeEnvSnapshot => ({
+  const env = createMemo((): HomeEnvSnapshot => {
+    const visible = servers.visible
+    const account = visible.find((conn) => conn.type === "plugin" && conn.account)
+
+    return {
       hydrated: layout.ready() && servers.hydrated() && pluginServers.ready(),
-      stored: { server: layout.home.selection().server, directory: layout.home.selection().directory },
-      servers: servers.visible.map((conn) => {
+      stored: {
+        server: layout.home.selection().server,
+        directory: layout.home.selection().directory,
+        pinned: layout.home.selection().pinned,
+      },
+      defaultServer: account ? ServerConnection.key(account) : undefined,
+      servers: visible.map((conn) => {
         const key = ServerConnection.key(conn)
         const ctx = global.serverCtx(key)
 
@@ -36,12 +44,13 @@ export function createHomeController() {
           key,
           failed: isServerFailed(global.servers.health[key]),
           connected: ctx?.sdk.connection.status() === "connected",
+          account: conn.type === "plugin" && conn.account === true,
           projectsReady: !!ctx?.sync.project.ready() && servers.projects.forServer(key).legacy() === undefined,
           usedProjects: (ctx?.projects.used() ?? []).map((project) => ({ id: project.id, worktree: project.worktree })),
         }
       }),
-    }),
-  )
+    }
+  })
 
   // Seeded synchronously, so the first render already shows a listed server.
   const initial = transitionHomeSelection(INITIAL_HOME_SELECTION_STATE, { type: "env.synced", env: untrack(env) })

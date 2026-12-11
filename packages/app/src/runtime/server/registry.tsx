@@ -161,6 +161,8 @@ export namespace ServerConnection {
     type: "plugin"
     key: string
     plugin: string
+    /** The account's own workspace server; Home prefers it until the user explicitly picks another server. */
+    account?: boolean
     status: PluginServerStatus
     /** The plugin re-resolves the endpoint (e.g. a tunnel), so the connection can drop and come back. */
     managed: boolean

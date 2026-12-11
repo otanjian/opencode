@@ -28,14 +28,27 @@ export function enterpriseEnabled(flags: string | undefined, bundledDefault = fa
  * which only reveals enterprise settings.
  */
 export function modelSyncEnabled(env: NodeJS.ProcessEnv, channel?: string, bundledDefault = false) {
+  return syncEnabled("rsm_model_sync", env, channel, bundledDefault)
+}
+
+export function chatSyncEnabled(env: NodeJS.ProcessEnv, channel?: string) {
+  return syncEnabled("rsm_chat_sync", env, channel)
+}
+
+function syncEnabled(
+  flag: "rsm_model_sync" | "rsm_chat_sync",
+  env: NodeJS.ProcessEnv,
+  channel?: string,
+  bundledDefault = false,
+) {
   const tokens = (env.OPENCODE_FLAGS ?? "")
     .split(",")
     .map((token) => token.trim())
     .filter(Boolean)
 
-  if (tokens.includes("-rsm_model_sync")) return false
+  if (tokens.includes(`-${flag}`)) return false
 
-  if (tokens.includes("rsm_model_sync") || tokens.includes("all")) return true
+  if (tokens.includes(flag) || tokens.includes("all")) return true
 
   const build = channel ?? env.OPENCODE_CHANNEL ?? desktopChannel()
 
@@ -88,7 +101,9 @@ export function parseEnterpriseOrigin(raw: string): string | undefined {
   try {
     const url = new URL(trimmed)
     const protocol = url.protocol === "https:" || url.protocol === "http:"
-    const bare = !url.username && !url.password && !url.search && !url.hash && (url.pathname === "" || url.pathname === "/")
+
+    const bare =
+      !url.username && !url.password && !url.search && !url.hash && (url.pathname === "" || url.pathname === "/")
 
     return protocol && bare ? `${url.protocol}//${url.host}` : undefined
   } catch {

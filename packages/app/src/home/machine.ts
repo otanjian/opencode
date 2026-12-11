@@ -12,6 +12,8 @@ export type HomeServerSnapshot = {
   readonly key: ServerConnection.Key
   readonly failed: boolean
   readonly connected: boolean
+  /** The account's own workspace server, which keeps a selected directory before it lists any project. */
+  readonly account: boolean
   /** The server's project list loaded, and the directories an older build listed for it are migrated. */
   readonly projectsReady: boolean
   readonly usedProjects: readonly HomeProjectItem[]
@@ -22,6 +24,8 @@ export type HomeEnvSnapshot = {
   readonly hydrated: boolean
   /** What `layout.home.selection` holds now. */
   readonly stored: HomeProjectSelection
+  /** The account workspace Home prefers until the user explicitly picks another server. */
+  readonly defaultServer?: ServerConnection.Key
   /** The servers Home lists, in order. */
   readonly servers: readonly HomeServerSnapshot[]
 }
@@ -41,6 +45,8 @@ type HomeSelectionBase = {
   readonly issued: number
   /** The selection storage holds, as last read or written. */
   readonly stored: HomeProjectSelection
+  /** Whether the selection is a user choice that survives the account workspace becoming available again. */
+  readonly pinned: boolean
   readonly servers: readonly HomeServerSnapshot[]
   /** A project add whose result selects the project, unless the user selects something else first. */
   readonly adding: { readonly attempt: number; readonly server: ServerConnection.Key } | undefined
@@ -66,6 +72,8 @@ export type HomeSelectionState =
       readonly status: "ready"
       readonly server: ServerConnection.Key
       readonly project: HomeProjectItem | undefined
+      /** A selected directory the server has no project record for yet, such as an account workspace's first session. */
+      readonly directory: string | undefined
     })
   | { readonly status: "disposed" }
 
@@ -111,6 +119,7 @@ export const INITIAL_HOME_SELECTION_STATE: HomeSelectionState = Object.freeze({
   status: "hydrating",
   issued: 0,
   stored: Object.freeze({}),
+  pinned: false,
   servers: Object.freeze([]),
   adding: undefined,
   worktrees: IDLE,
@@ -124,7 +133,7 @@ export function transitionHomeSelection(state: HomeSelectionState, event: HomeSe
 
   if (event.type === "env.synced") return synced(state, event.env)
 
-  if (event.type === "server.focused") return choose(state, { server: event.server })
+  if (event.type === "server.focused") return choose(state, { server: event.server, pinned: true })
 
   if (event.type === "project.toggled") {
     const entry = state.servers.find((server) => server.key === event.server)
@@ -132,7 +141,9 @@ export function transitionHomeSelection(state: HomeSelectionState, event: HomeSe
 
     if (!entry || !project) return { state, effects: NONE }
 
-    return choose(state, toggleHomeProjectSelection(selectHomeSelection(state), entry.key, project.worktree))
+    const toggled = toggleHomeProjectSelection(selectHomeSelection(state), entry.key, project.worktree)
+
+    return choose(state, { ...toggled, pinned: true })
   }
 
   if (event.type === "project.add") {
@@ -150,7 +161,7 @@ export function transitionHomeSelection(state: HomeSelectionState, event: HomeSe
 
     if (!event.project) return { state: { ...state, adding: undefined }, effects: NONE }
 
-    return choose(state, { server: state.adding.server, directory: event.project.worktree })
+    return choose(state, { server: state.adding.server, directory: event.project.worktree, pinned: true })
   }
 
   const sync = state.worktrees
@@ -167,35 +178,35 @@ export function transitionHomeSelection(state: HomeSelectionState, event: HomeSe
 export function selectHomeSelection(state: HomeSelectionState): HomeProjectSelection {
   if (state.status === "disposed") return {}
 
-  if (state.status === "verifying") return { server: state.server, directory: state.directory }
+  if (state.status === "verifying") return selection(state.server, state.directory, state.pinned)
 
-  if (state.status === "ready")
-    return state.project ? { server: state.server, directory: state.project.worktree } : { server: state.server }
+  if (state.status === "ready") return selection(state.server, state.project?.worktree ?? state.directory, state.pinned)
 
   const target = state.override ?? state.stored
   const entry = state.servers.find((server) => server.key === target.server)
 
-  if (!entry) return state.servers[0] ? { server: state.servers[0].key } : {}
+  if (!entry) return state.servers[0] ? selection(state.servers[0].key, undefined, state.pinned) : {}
 
-  if (!target.directory) return { server: entry.key }
+  if (!target.directory) return selection(entry.key, undefined, state.pinned)
 
-  return { server: entry.key, directory: findProject(entry, target.directory)?.worktree ?? target.directory }
+  return selection(entry.key, findProject(entry, target.directory)?.worktree ?? target.directory, state.pinned)
 }
 
 export function sameHomeSelection(a: HomeProjectSelection | undefined, b: HomeProjectSelection | undefined) {
-  return a?.server === b?.server && a?.directory === b?.directory
+  return a?.server === b?.server && a?.directory === b?.directory && !!a?.pinned === !!b?.pinned
 }
 
 function synced(state: LiveState, env: HomeEnvSnapshot): HomeSelectionTransition {
   const servers = sameServers(state.servers, env.servers) ? state.servers : env.servers
 
   if (state.status === "hydrating") {
-    const next = { ...state, servers, stored: selection(env.stored.server, env.stored.directory) }
+    const stored = selection(env.stored.server, env.stored.directory, env.stored.pinned === true)
+    const next = { ...state, servers, stored, pinned: stored.pinned === true }
 
     // Until everything loaded, the stored server may be missing only because its source has not reported yet.
     if (!env.hydrated) return finish(state, next, NONE)
 
-    return place(state, next, state.override ?? next.stored)
+    return place(state, next, state.override ?? preferred(next, env))
   }
 
   // Another part of the app wrote the selection, such as a session's "Show in Home".
@@ -204,17 +215,35 @@ function synced(state: LiveState, env: HomeEnvSnapshot): HomeSelectionTransition
   const next = {
     ...state,
     servers,
-    stored: external ? selection(env.stored.server, env.stored.directory) : state.stored,
+    stored: external ? selection(env.stored.server, env.stored.directory, env.stored.pinned === true) : state.stored,
+    pinned: external ? env.stored.pinned === true : state.pinned,
     adding: external ? undefined : state.adding,
   }
 
-  return place(state, next, external ? next.stored : selectHomeSelection(state))
+  return place(state, next, external ? next.stored : preferred(state, env))
+}
+
+// Home prefers the account workspace until the user chooses a server; the chosen directory follows it, since it is
+// a real path on this machine.
+function preferred(base: LiveState, env: HomeEnvSnapshot): HomeProjectSelection {
+  const current = selectHomeSelection(base)
+  const server = env.defaultServer
+
+  if (base.pinned || !server || !env.servers.some((entry) => entry.key === server)) return current
+
+  if (current.server === server) return current
+
+  return selection(server, current.directory, false)
 }
 
 // A selection the user made: it wins over a project add still running.
 function choose(state: LiveState, target: HomeProjectSelection): HomeSelectionTransition {
   if (state.status === "hydrating")
-    return finish(state, { ...state, adding: undefined, override: selection(target.server, target.directory) }, NONE)
+    return finish(
+      state,
+      { ...state, adding: undefined, override: selection(target.server, target.directory, target.pinned === true) },
+      NONE,
+    )
 
   return place(state, { ...state, adding: undefined }, target)
 }
@@ -224,6 +253,7 @@ function place(prev: LiveState, base: HomeSelectionBase, target: HomeProjectSele
   const fields = {
     issued: base.issued,
     stored: base.stored,
+    pinned: base.pinned,
     servers: base.servers,
     adding: base.adding,
     worktrees: base.worktrees,
@@ -237,13 +267,40 @@ function place(prev: LiveState, base: HomeSelectionBase, target: HomeProjectSele
 
   const next: LiveState = (() => {
     // The selected server is gone: its directory belonged to it, so only the first server is kept.
-    if (!entry) return { ...fields, status: "ready", server: first.key, project: undefined }
+    if (!entry)
+      return {
+        ...fields,
+        status: "ready",
+        server: first.key,
+        project: undefined,
+        directory: undefined,
+        pinned: false,
+      }
 
-    if (!target.directory) return { ...fields, status: "ready", server: entry.key, project: undefined }
+    if (!target.directory)
+      return {
+        ...fields,
+        status: "ready",
+        server: entry.key,
+        project: undefined,
+        directory: undefined,
+        pinned: target.pinned === true,
+      }
 
-    if (!entry.projectsReady) return { ...fields, status: "verifying", server: entry.key, directory: target.directory }
+    if (!entry.projectsReady)
+      return {
+        ...fields,
+        status: "verifying",
+        server: entry.key,
+        directory: target.directory,
+        pinned: target.pinned === true,
+      }
 
-    return { ...fields, status: "ready", server: entry.key, project: findProject(entry, target.directory) }
+    const project = findProject(entry, target.directory)
+    // An account workspace starts without project records, so its first session keeps the directory Home selected.
+    const directory = project?.worktree ?? (entry.account ? target.directory : undefined)
+
+    return { ...fields, status: "ready", server: entry.key, project, directory, pinned: target.pinned === true }
   })()
 
   const persisted = selectHomeSelection(next)
@@ -304,7 +361,12 @@ function sameState(a: LiveState, b: LiveState) {
   if (a.status === "verifying" && b.status === "verifying") return a.server === b.server && a.directory === b.directory
 
   if (a.status === "ready" && b.status === "ready")
-    return a.server === b.server && a.project?.id === b.project?.id && a.project?.worktree === b.project?.worktree
+    return (
+      a.server === b.server &&
+      a.project?.id === b.project?.id &&
+      a.project?.worktree === b.project?.worktree &&
+      a.directory === b.directory
+    )
 
   return false
 }
@@ -319,6 +381,7 @@ function sameServers(a: readonly HomeServerSnapshot[], b: readonly HomeServerSna
         item.key === other.key &&
         item.failed === other.failed &&
         item.connected === other.connected &&
+        item.account === other.account &&
         item.projectsReady === other.projectsReady &&
         item.usedProjects.length === other.usedProjects.length &&
         item.usedProjects.every(
@@ -337,8 +400,14 @@ function findProject(server: HomeServerSnapshot, directory: string) {
 }
 
 // A new object every time: `layout.home.setSelection` reconciles it into the layout store.
-function selection(server: ServerConnection.Key | undefined, directory: string | undefined): HomeProjectSelection {
+function selection(
+  server: ServerConnection.Key | undefined,
+  directory: string | undefined,
+  pinned = false,
+): HomeProjectSelection {
   if (!server) return {}
 
-  return directory ? { server, directory } : { server }
+  const base = directory ? { server, directory } : { server }
+
+  return pinned ? { ...base, pinned: true } : base
 }

@@ -329,8 +329,14 @@ export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.backgroundNotice.openSettings": "Open Settings",
 
   "desktop.rsm.callback.complete": "Signed in. You can close this tab and return to {{product}}.",
+  "desktop.rsm.callback.title": "Sign-in successful",
+  "desktop.rsm.callback.failedTitle": "Sign-in not completed",
+  "desktop.rsm.callback.openApp": "Open app",
+  "desktop.rsm.callback.welcome": "Welcome to {{product}}",
+  "desktop.rsm.callback.tagline": "Embrace possibilities. Create with intelligence.",
   "desktop.rsm.callback.cancelled": "Authorization was not completed. You can close this tab.",
-  "desktop.rsm.callback.mismatch": "This request did not match the sign-in attempt that is waiting. Nothing was authorized.",
+  "desktop.rsm.callback.mismatch":
+    "This request did not match the sign-in attempt that is waiting. Nothing was authorized.",
 } as const
 
 export type DesktopNativeKey = keyof typeof DESKTOP_NATIVE_ENGLISH

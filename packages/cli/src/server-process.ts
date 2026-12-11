@@ -46,6 +46,12 @@ export const run = Effect.fnUntraced(function* (options: Options) {
 })
 
 const processEffect = Effect.fnUntraced(function* (options: Options) {
+  if (options.mode === "stdio" && process.env.OPENCODE_RSM_SYNC_READER === "1") {
+    delete process.env.OPENCODE_RSM_SYNC_READER
+    const { runDesktopSyncReader } = yield* Effect.promise(() => import("@opencode/server/rsm-sync"))
+    const global = yield* Global.Service
+    return yield* runDesktopSyncReader(databasePath(global.data))
+  }
   if (options.mode === "stdio" && process.env.OPENCODE_RSM_BRIDGE === "1") {
     delete process.env.OPENCODE_RSM_BRIDGE
     const { bindDesktopRuntime } = yield* Effect.promise(() => import("@opencode/server/rsm-runtime"))

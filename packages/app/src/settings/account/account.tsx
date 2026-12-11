@@ -46,7 +46,9 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
               description={
                 <Show
                   when={status()?.account}
-                  fallback={<Show when={status()?.phase !== "signed-out"}>{language.t("settings.account.verifying")}</Show>}
+                  fallback={
+                    <Show when={status()?.phase !== "signed-out"}>{language.t("settings.account.verifying")}</Show>
+                  }
                 >
                   {(account) => (
                     <span class="settings-account-identity">
@@ -83,11 +85,7 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
                 </Match>
                 <Match when={status()?.phase === "signed-in"}>
                   <div class="settings-account-actions">
-                    <Button
-                      data-action="settings-rsm-revalidate"
-                      variant="outline"
-                      onClick={props.account.revalidate}
-                    >
+                    <Button data-action="settings-rsm-revalidate" variant="outline" onClick={props.account.revalidate}>
                       {language.t("settings.account.revalidate")}
                     </Button>
                     <Button data-action="settings-rsm-sign-out" variant="ghost" onClick={props.account.signOut}>
@@ -99,6 +97,39 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
             </SettingsRow>
 
             <Show when={status()?.phase === "signed-in"}>
+              <Show when={status()?.chatSync}>
+                {(sync) => (
+                  <SettingsRow
+                    title={language.t("settings.account.chatSync")}
+                    description={
+                      <div>
+                        <div>{language.t(`settings.account.chatSync.${sync().status}`)}</div>
+                        <div>
+                          {language.plural("settings.account.chatSync.pending", sync().pending, {
+                            count: sync().pending,
+                          })}
+                        </div>
+                        <Show when={sync().lastSuccess}>
+                          {(time) => (
+                            <div>
+                              {language.t("settings.account.chatSync.lastSuccess", {
+                                time: new Date(time()).toLocaleString(),
+                              })}
+                            </div>
+                          )}
+                        </Show>
+                        <Show when={sync().failure}>
+                          {(failure) => <div>{language.t(`settings.account.chatSync.error.${failure()}`)}</div>}
+                        </Show>
+                      </div>
+                    }
+                  >
+                    <Button variant="outline" onClick={props.account.revalidate} disabled={sync().status === "syncing"}>
+                      {language.t("settings.account.modelRetry")}
+                    </Button>
+                  </SettingsRow>
+                )}
+              </Show>
               <SettingsRow
                 title={language.t("settings.account.tenant")}
                 description={language.t("settings.account.tenantDescription")}
@@ -125,11 +156,7 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
               </SettingsRow>
 
               <Show when={status()?.modelSync}>
-                <SettingsRow
-                  align="start"
-                  title={language.t("settings.account.model")}
-                  description={modelText()}
-                >
+                <SettingsRow align="start" title={language.t("settings.account.model")} description={modelText()}>
                   <div class="settings-account-actions">
                     <Button
                       data-action="settings-rsm-model-refresh"
@@ -138,9 +165,7 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
                       onClick={props.account.refreshModel}
                     >
                       {language.t(
-                        model()?.status === "failed"
-                          ? "settings.account.modelRetry"
-                          : "settings.account.modelRefresh",
+                        model()?.status === "failed" ? "settings.account.modelRetry" : "settings.account.modelRefresh",
                       )}
                     </Button>
                   </div>

@@ -1,5 +1,6 @@
 import { RsmIntent } from "@opencode/schema/rsm-runtime"
 import { RsmModel } from "@opencode/schema/rsm-model"
+import { RsmSync } from "@opencode/schema/rsm-sync"
 import { createHash, randomBytes } from "node:crypto"
 import { Option, Schema } from "effect"
 import type {
@@ -320,7 +321,7 @@ export type PermissionResult =
 type Reply = { readonly status: number; readonly body: string }
 
 function failure(code: RsmFailure["code"], message?: string): RsmFailure {
-  return { code, message }
+  return message === undefined ? { code } : { code, message }
 }
 
 /** RFC 7636 S256: base64url(sha256(verifier)) without padding. */
@@ -394,6 +395,10 @@ export async function readAgentAvatar(origin: string, token: string, tenant: str
   return `data:${mime};base64,${Buffer.from(await response.arrayBuffer()).toString("base64")}`
 }
 
+export function sendSyncBatch(origin: string, token: string, tenant: string, body: RsmSync.Batch, signal: AbortSignal) {
+  return requestResponse(origin, RsmSync.endpoint, { method: "POST", token, tenant, body, signal, cache: "no-store" })
+}
+
 async function requestResponse(origin: string, path: string, init: RequestOptions, accept = "application/json") {
   const headers = new Headers({ Accept: accept })
 
@@ -405,15 +410,24 @@ async function requestResponse(origin: string, path: string, init: RequestOption
 
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
 
-  return fetch(`${origin}${path}`, {
+  const options = {
     method: init.method,
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     cache: init.cache,
+    credentials: "omit",
     // A credentialed redirect is refused outright: the Bearer must never be replayed to a host the answer chooses.
     redirect: "error",
-  })
+  } satisfies RequestInit
+
+  // The CLI sync reader uses this module outside Electron and keeps its native transport.
+  if (!process.versions.electron) return fetch(`${origin}${path}`, options)
+
+  // Desktop authentication follows the system proxy, just like the browser that authorizes it.
+  const { net } = await import("electron")
+
+  return net.fetch(`${origin}${path}`, options)
 }
 
 function parseError(reply: Reply) {
@@ -456,12 +470,15 @@ export async function exchangeCode(input: {
         redirect_uri: input.redirectUri,
       },
     })
-  } catch {
+  } catch (error) {
+    console.warn("Desktop authorization exchange failed", error instanceof Error ? error.message : "Unknown error")
+
     return { ok: false, failure: failure("authorization-failed") }
   }
 
   if (reply.status !== 200) {
     const error = parseError(reply)
+    console.warn("Desktop authorization exchange refused", { status: reply.status, code: error?.code })
 
     if (reply.status === 400 && error?.code === "invalid_client")
       return { ok: false, failure: failure("client-unregistered", error.message) }

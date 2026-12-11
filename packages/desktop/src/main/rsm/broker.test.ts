@@ -7,6 +7,7 @@ import { openDatabase } from "../storage/database"
 import { createDesktopRuntime } from "./runtime"
 import { createAgentInstallations } from "./installations"
 import type { RsmAgentRequest, RsmStatus } from "../../shared/ipc-rpc/rsm"
+import { RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { createRsmBroker, RsmBrokerError, type RsmBroker, type RsmBrokerOptions } from "./broker"
 import type { RuntimeManifest } from "./client"
 
@@ -25,6 +26,7 @@ type Agent = {
   readonly origin: string
   readonly calls: Call[]
   readonly browserURLs: string[]
+  readonly browserPages: string[]
   token: (body?: TokenRequest) => Reply
   me: () => Reply
   context: (tenantId: string) => Reply
@@ -46,6 +48,7 @@ function startAgent(): Agent {
     origin: "",
     calls,
     browserURLs: [],
+    browserPages: [],
     token: () => json({ status: "success", token: "token-1" }),
     me: () =>
       json({
@@ -112,10 +115,13 @@ function redirectTo(agent: Agent, code = "code-1") {
     callback.searchParams.set("code", code)
     callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
 
-    return fetch(callback).then(
-      () => undefined,
-      () => undefined,
-    )
+    return fetch(callback)
+      .then((response) => response.text())
+      .then((html) => agent.browserPages.push(html))
+      .then(
+        () => undefined,
+        () => undefined,
+      )
   }
 }
 
@@ -158,6 +164,7 @@ function brokerOver(
 
   const broker: RsmBroker = createRsmBroker({
     openExternal: (url) => Promise.resolve().then(() => browser(url)),
+    returnUrl: () => "rongdaai-dev://console/authorized?window=main",
     onChange: (status) => statuses.push(status),
     authorizeTimeoutMs,
     ...options,
@@ -462,6 +469,7 @@ describe("enterprise account broker", () => {
   test("verifies the account and its tenant over the loopback flow", async () => {
     const { broker, statuses } = brokerOver(agent)
 
+    expect(() => new RsmStatusChanged({ status: broker.status() })).not.toThrow()
     broker.login()
 
     const verified = await waitFor(() => {
@@ -471,6 +479,7 @@ describe("enterprise account broker", () => {
     })
 
     expect(statuses.map((status) => status.phase)).toContain("authorizing")
+    statuses.forEach((status) => expect(() => new RsmStatusChanged({ status })).not.toThrow())
     expect(verified).toMatchObject({
       enabled: true,
       phase: "signed-in",
@@ -503,6 +512,41 @@ describe("enterprise account broker", () => {
     expect(callTo(agent, "/auth/me")?.headers.get("authorization")).toBe("Bearer token-1")
     expect(callTo(agent, "/auth/context")?.headers.get("authorization")).toBe("Bearer token-1")
     expect(callTo(agent, "/auth/context")?.headers.get("x-tenant-id")).toBe("tenant-a")
+    const html = await waitFor(() => agent.browserPages[0])
+    expect(html).toContain('href="rongdaai-dev://console/authorized?window=main"')
+    expect(html).toContain('window.location.assign(document.getElementById("open-app").href)')
+    expect(html).not.toContain("token-1")
+    expect(html).not.toContain("code-1")
+  })
+
+  test("waits for account verification before showing the successful browser callback", async () => {
+    const reply = agent.me()
+    const account = deferred<Reply>()
+    agent.me = () => account.promise
+    const { broker } = brokerOver(agent)
+
+    broker.login()
+    await waitFor(() => callTo(agent, "/auth/me"))
+    expect(broker.status().phase).toBe("verifying")
+    expect(agent.browserPages).toHaveLength(0)
+
+    account.resolve(reply)
+    const html = await waitFor(() => agent.browserPages[0])
+    expect(broker.status().phase).toBe("signed-in")
+    expect(html).toContain("Sign-in successful")
+    expect(html).toContain("<script>")
+  })
+
+  test.each(["token", "me"] as const)("shows a failed browser callback when %s fails", async (stage) => {
+    agent[stage] = () => json({ status: "error" }, 503)
+    const { broker } = brokerOver(agent)
+
+    broker.login()
+    const html = await waitFor(() => agent.browserPages[0])
+    expect(broker.status().phase).toBe("signed-out")
+    expect(html).toContain("Sign-in not completed")
+    expect(html).not.toContain("<script>")
+    expect(callsTo(agent, "/auth/desktop/token")).toHaveLength(1)
   })
 
   test("signs in and clears the identity on logout without enterprise mode", async () => {
@@ -551,7 +595,7 @@ describe("enterprise account broker", () => {
       return fetch(callback)
         .then(async (response) => {
           wrongStateStatus = response.status
-          await response.text()
+          agent.browserPages.push(await response.text())
           callback.searchParams.set("code", "code-1")
           callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
           await fetch(callback)
@@ -566,6 +610,9 @@ describe("enterprise account broker", () => {
 
     await waitFor(() => (broker.status().permission?.status === "verified" ? true : undefined))
     expect(wrongStateStatus).toBe(400)
+    expect(agent.browserPages[0]).toContain("Sign-in not completed")
+    expect(agent.browserPages[0]).toContain('href="rongdaai-dev://console/authorized?window=main"')
+    expect(agent.browserPages[0]).not.toContain("<script>")
     expect(callTo(agent, "/auth/desktop/token")?.body?.code).toBe("code-1")
   })
 
@@ -577,10 +624,13 @@ describe("enterprise account broker", () => {
       callback.searchParams.set("error", "access_denied")
       callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
 
-      return fetch(callback).then(
-        () => undefined,
-        () => undefined,
-      )
+      return fetch(callback)
+        .then((response) => response.text())
+        .then((html) => agent.browserPages.push(html))
+        .then(
+          () => undefined,
+          () => undefined,
+        )
     })
 
     broker.login()
@@ -592,6 +642,10 @@ describe("enterprise account broker", () => {
     })
 
     expect(cancelled.failure).toEqual({ code: "authorization-cancelled" })
+    const html = await waitFor(() => agent.browserPages[0])
+    expect(html).toContain("Sign-in not completed")
+    expect(html).toContain('href="rongdaai-dev://console/authorized?window=main"')
+    expect(html).not.toContain("<script>")
 
     // Signing in again uses a fresh attempt and a fresh state token.
     agent.browserURLs.length = 0
@@ -631,6 +685,9 @@ describe("enterprise account broker", () => {
 
     broker.cancelLogin()
     expect(broker.status()).toMatchObject({ phase: "signed-out", account: null })
+    const html = await waitFor(() => agent.browserPages[0])
+    expect(html).toContain("Sign-in not completed")
+    expect(html).not.toContain("<script>")
 
     const logout = await waitFor(() => callTo(agent, "/auth/logout"))
     expect(logout.headers.get("authorization")).toBe("Bearer token-1")
@@ -675,6 +732,7 @@ describe("enterprise account broker", () => {
     })
 
     expect(failed.failure?.code).toBe("unverified")
+    expect(() => new RsmStatusChanged({ status: failed })).not.toThrow()
   })
 
   test("lets the user choose among effective tenants and ignores the replaced request", async () => {
@@ -966,7 +1024,11 @@ describe("enterprise account broker", () => {
           return true
         },
         stop: () => {},
-        endpoint: () => ({ url: "http://127.0.0.1:40123", directory: "/Users/member/project", name: "Account workspace" }),
+        endpoint: () => ({
+          url: "http://127.0.0.1:40123",
+          directory: "/Users/member/project",
+          name: "Account workspace",
+        }),
       },
     })
 
@@ -992,9 +1054,7 @@ describe("enterprise account broker", () => {
     expect(callTo(agent, "/api/desktop/runtime/model-config")?.headers.get("authorization")).toBe("Bearer token-1")
     expect(callTo(agent, "/api/desktop/runtime/model-config")?.headers.get("x-tenant-id")).toBe("tenant-a")
     expect(applied).toEqual([managed])
-    expect(starts).toEqual([
-      { origin: agent.origin, instanceId: "instance-1", userId: "user-1", tenantId: "tenant-a" },
-    ])
+    expect(starts).toEqual([{ origin: agent.origin, instanceId: "instance-1", userId: "user-1", tenantId: "tenant-a" }])
     expect(ready.runtimes).toContainEqual({
       key: "rsm-account",
       url: "http://127.0.0.1:40123",

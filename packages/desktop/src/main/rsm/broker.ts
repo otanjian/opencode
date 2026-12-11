@@ -1,5 +1,6 @@
 import type { RsmIntent } from "@opencode/schema/rsm-runtime"
 import type { RsmModel } from "@opencode/schema/rsm-model"
+import type { createChatSync } from "./sync"
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -39,8 +40,10 @@ import { enterpriseEnabled, parseEnterpriseOrigin, resolveEnterpriseClientID, re
 const LOOPBACK_HOST = "127.0.0.1"
 
 import type { createAgentInstallations } from "./installations"
+import { callbackPage } from "./callback-page"
 
 export type RsmBrokerOptions = {
+  readonly chatSync?: ReturnType<typeof createChatSync>
   /** The runtime acknowledges only durable activations and revalidates a binding on launch. */
   readonly runtime?: (
     request: RsmAgentRequest,
@@ -53,6 +56,8 @@ export type RsmBrokerOptions = {
   readonly installations?: ReturnType<typeof createAgentInstallations>
   /** Open the system browser. Rejects when no browser could be launched, which ends the attempt. */
   readonly openExternal: (url: string) => Promise<void>
+  /** A credential-free link that returns to the window starting this sign-in. */
+  readonly returnUrl?: () => string
   /** Every new snapshot, for the windows; the caller decides how to reach them. */
   readonly onChange: (status: RsmStatus) => void
   /** How long the whole browser round trip may take; the default is the production bound. */
@@ -93,6 +98,8 @@ type Pending = {
   readonly server: http.Server
   readonly settle: (result: CallbackResult) => void
   readonly timer: ReturnType<typeof setTimeout>
+  readonly returnUrl?: string
+  response?: http.ServerResponse
 }
 
 /**
@@ -136,10 +143,9 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     }
 
     const launchPermissions = AgentAccess.snapshot(access)
+    const result = launchPermissions === undefined ? value : { ...value, launchPermissions }
 
-    if (launchPermissions === undefined) return value
-
-    return { ...value, launchPermissions }
+    return options.chatSync ? { ...result, chatSync: options.chatSync.status() } : result
   }
 
   const publish = () => options.onChange(status())
@@ -159,15 +165,31 @@ export function createRsmBroker(options: RsmBrokerOptions) {
         state.tenantId !== next.state.tenantId)
     ) {
       agentScope.abort()
+      options.chatSync?.stop()
       agentScope = new AbortController()
       access = AgentAccess.transition(access, { type: "reset" })
-    } else if (state.status === "signed-in" && next.state.status === "signed-in" && state.permission !== next.state.permission) {
+    } else if (
+      state.status === "signed-in" &&
+      next.state.status === "signed-in" &&
+      state.permission !== next.state.permission
+    ) {
       access = AgentAccess.transition(access, { type: "reset" })
+      options.chatSync?.stop()
     }
 
     state = next.state
 
+    if (pending && state.status !== "authorizing") {
+      closePending(pending.attempt, state.status === "signed-in" ? "complete" : "cancelled")
+    }
+
     if (event.type === "permissions.received" && state.status === "signed-in") {
+      options.chatSync?.connect({
+        origin,
+        user_id: state.account.userId,
+        tenant_id: event.tenantId,
+        token: state.token,
+      })
       access = AgentAccess.transition(access, { type: "load", attempt: state.attempt })
       void loadLaunchPermissions(state.attempt, state.token, event.tenantId, agentScope.signal)
 
@@ -206,17 +228,25 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     return request.signal
   }
 
-  function closePending(attempt: number) {
+  function closePending(attempt: number, status: "complete" | "cancelled" = "cancelled") {
     const active = pending
 
     if (!active || active.attempt !== attempt) return
 
     pending = undefined
     clearTimeout(active.timer)
+    active.settle({ error: "cancelled" })
+
+    if (active.response) {
+      active.response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" })
+      active.response.end(callbackPage(status, active.returnUrl))
+    }
+
     active.server.close()
   }
 
   async function authorize(attempt: number) {
+    const returnUrl = options.returnUrl?.()
     const { verifier, challenge } = createPKCE()
     const stateToken = createState()
     const callbackPath = `/callback/${randomBytes(12).toString("base64url")}`
@@ -254,6 +284,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
         server,
         settle: finish,
         timer: setTimeout(() => finish({ error: "timeout" }), options.authorizeTimeoutMs ?? AUTHORIZE_TIMEOUT_MS),
+        returnUrl,
       }
 
       server.on("request", (request, response) => {
@@ -268,24 +299,38 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
         if (!sameState(url.searchParams.get("state") ?? "", stateToken)) {
           response.writeHead(400, { "Content-Type": "text/html; charset=utf-8" })
-          response.end(callbackPage(nativeT("desktop.rsm.callback.mismatch")))
+          response.end(callbackPage("mismatch", returnUrl))
 
           return
         }
 
         const code = url.searchParams.get("code") ?? ""
         const error = url.searchParams.get("error") ?? ""
+
+        if (code && !error) {
+          if (!pending || pending.attempt !== attempt || pending.response) {
+            response.writeHead(409)
+            response.end()
+
+            return
+          }
+
+          // Receiving a code is not a successful sign-in. Keep this response until the account is verified.
+          pending.response = response
+          finish({ code })
+
+          return
+        }
+
         response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" })
-        response.end(
-          callbackPage(nativeT(error || !code ? "desktop.rsm.callback.cancelled" : "desktop.rsm.callback.complete")),
-        )
+        response.end(callbackPage("cancelled", returnUrl))
         finish(error === "access_denied" ? { error: "cancelled" } : error ? { error } : { code })
       })
 
       void options.openExternal(url).catch(() => finish({ error: "browser-failed" }))
     })
 
-    closePending(attempt)
+    if (pending?.attempt === attempt) clearTimeout(pending.timer)
 
     if (!current(attempt)) return
 
@@ -572,6 +617,10 @@ export function createRsmBroker(options: RsmBrokerOptions) {
   }
 
   return {
+    expireSession() {
+      if (state.status === "signed-in")
+        dispatch({ type: "account.failed", attempt: state.attempt, failure: { code: "session-expired" } })
+    },
     status,
 
     agentAction(input: RsmAgentRequest): Promise<RsmAgentResult> {
@@ -762,6 +811,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     },
 
     dispose() {
+      options.chatSync?.stop()
       agentScope.abort()
       abortRequest()
       abortModel()
@@ -769,10 +819,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       const active = pending
 
       if (!active) return
-      pending = undefined
-      clearTimeout(active.timer)
-      active.settle({ error: "cancelled" })
-      active.server.close()
+      closePending(active.attempt)
     },
   }
 }
@@ -804,10 +851,4 @@ function sameState(actual: string, expected: string) {
   const right = Buffer.from(expected)
 
   return left.length === right.length && timingSafeEqual(left, right)
-}
-
-function callbackPage(text: string) {
-  const safe = text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`)
-
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${safe}</title></head><body style="font-family:system-ui;padding:3rem;line-height:1.6">${safe}</body></html>`
 }

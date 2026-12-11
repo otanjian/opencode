@@ -7,15 +7,15 @@
 | 项 | 值 |
 | --- | --- |
 | Origin | `http://183.251.94.94:9900`（HTTP，非回环） |
-| 部署登记的客户端 | 仅 `cowagent-desktop` |
+| 部署登记的客户端 | `rsmdesktop`（2026-12-10 复核：`client_id=rsmdesktop` 的授权页返回 401 登录页而非 400 `invalid_client`；此前仅登记 `cowagent-desktop`） |
 | 账号 | `RC004`，单租户成员 |
-| 日期 | 2026-12-09 |
+| 日期 | 2026-12-09（合同与门禁）、2026-12-10（真实登录） |
 
-## 结论：该环境目前不能通过桌面入口完成登录
+## 结论：桌面入口已完成一次真实登录
 
-阻塞与桌面实现无关：
+2026-12-09 曾有两个与服务端登记有关的阻塞，均已于 2026-12-10 解除，桌面入口当天完成一次真实登录（见文末「真实登录通过」）。
 
-1. **`rsmdesktop` 未登记。** `GET /auth/desktop/authorize?client_id=rsmdesktop` 返回 400 与 `invalid_client`（"unknown client"），服务端未回调回环监听。部署只接受参考实现的 `cowagent-desktop`。依据[提案](proposal.md)的说明，需把 [serve-rsm-desktop](../../../../rsmagent/openspec/changes/serve-rsm-desktop/proposal.md) 的 `rsmdesktop` 登记部署到该环境。为在不借用其他客户端身份的默认构建下先行联调，现在可用 `OPENCODE_RSM_DESKTOP_CLIENT_ID` 指向该部署已登记的客户端；默认值仍是 `rsmdesktop`。
+1. **~~`rsmdesktop` 未登记~~（已解除）。** 当时 `GET /auth/desktop/authorize?client_id=rsmdesktop` 返回 400 与 `invalid_client`（"unknown client"），服务端未回调回环监听，部署只接受参考实现的 `cowagent-desktop`。按[提案](proposal.md)的说明由 [serve-rsm-desktop](../../../../rsmagent/openspec/changes/serve-rsm-desktop/proposal.md) 完成登记后，同一请求返回 401 登录页，桌面以默认 `rsmdesktop` 完成授权。`OPENCODE_RSM_DESKTOP_CLIENT_ID` 仍可在未登记的环境指向该环境已登记的同协议客户端；默认值仍是 `rsmdesktop`。
 
 已解除：`http://` 非回环 origin 原先被 `resolveEnterpriseOrigin` 拒绝。现在 HTTP 地址按用户输入原样保存，登录门禁上输入的地址同样生效，与参考实现的约定一致（`desktop-tenant-context`：远程后端使用用户明确配置的精确 origin，HTTP 或 HTTPS）。
 
@@ -55,11 +55,25 @@
 | 门禁动作 | 仅“在浏览器中登录”，无其他入口 | 与预期一致 |
 | 普通构建启动 | 不渲染门禁 | 未设置 `OPENCODE_FLAGS` 时直接进入工作区 |
 
-企业模式开关来自应用启动时的进程环境。本机桌面由 LaunchAgent 托管重启，脚本未带 `OPENCODE_FLAGS` 时门禁不出现；把开关写入启动脚本后重启即恢复门禁。该部署尚未登记 `rsmdesktop`，联调时以 `OPENCODE_RSM_DESKTOP_CLIENT_ID` 指向已登记客户端。
+企业模式开关来自应用启动时的进程环境。本机桌面由 LaunchAgent 托管重启，脚本未带 `OPENCODE_FLAGS` 时门禁不出现；把开关写入启动脚本后重启即恢复门禁。
+
+## 真实登录通过（2026-12-10）
+
+同一环境在 `rsmdesktop` 完成登记后，用默认客户端标识从桌面入口走完整个链路。
+
+| 场景 | 预期 | 实际 | HTTP |
+| --- | --- | --- | --- |
+| 企业构建启动且无会话 | 第一屏是门禁，工作区不挂载 | 门禁渲染，标题“登录账号”，工作区未出现 | — |
+| 点击“在浏览器中登录” | 系统浏览器打开该 origin 的授权页，桌面进入等待 | 浏览器打开授权页，桌面显示等待与取消 | 200（授权页） |
+| 浏览器内用 `RC004` 完成登录与授权 | 回环收到匹配 state 的回调，桌面完成兑换与本人核验 | 回调被捕获，门禁随后卸载、工作区挂载 | 200（回调页） |
+| 登录后的界面状态 | 不出现门禁，工作区可用，显示该账号 | `gate=false`、工作区已挂载、界面显示 `tanjian` | — |
+| 未登记客户端（回归） | 400 `invalid_client`，无回调 | 已随登记消失；现在返回 401 登录页 | 401 |
+
+无需重启应用即可从门禁进入工作区；整个过程密码只在浏览器页面输入，桌面只收到已发布的账号状态。
 
 ## 尚未覆盖
 
-- 桌面界面与实际 IPC 入口的验收（3.1）依赖可用的企业 origin。
+- 桌面账号界面里除登录外的 IPC 入口（取消、选租户、重验、退出）尚未在真实环境逐项点击，见任务 3.1。
 - 3.2 要求的第二个账号、第二个租户，以及成员撤销（403）与平台管理员 `authorization_mode=all` 观察，需要服务端配合操作。
 - 请求间撤权与取消后的迟到兑换已由本机合同测试覆盖（见 `packages/desktop/src/main/rsm/broker.test.ts`），真实联调部分待环境就绪后补记。
-- 门禁上完成一次真实浏览器授权并同步进入工作区，仍需在联调环境点一次后补记。
+- 浏览器内的拒绝授权、取消与超时重试尚未在真实环境记录。

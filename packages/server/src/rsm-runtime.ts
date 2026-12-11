@@ -1,10 +1,15 @@
 import { RsmRuntime } from "@opencode/core/rsm-runtime"
+import { RsmSync } from "@opencode/core/rsm-sync/index"
+import { Identity } from "@opencode/schema/rsm-sync"
 import { RsmParentMessage } from "@opencode/schema/rsm-runtime"
 import { randomUUID } from "node:crypto"
 import { Option, Schema } from "effect"
 
 export function bindDesktopRuntime() {
   if (!process.send || !process.connected) throw new Error("Missing desktop runtime channel")
+  const owner = process.env.OPENCODE_RSM_SYNC_IDENTITY
+  delete process.env.OPENCODE_RSM_SYNC_IDENTITY
+  RsmSync.configure(owner ? Schema.decodeUnknownSync(Schema.fromJsonString(Identity))(owner) : undefined)
   const account = process.env.OPENCODE_RSM_BRIDGE_MODE === "account"
   delete process.env.OPENCODE_RSM_BRIDGE_MODE
   const ready = Promise.withResolvers<void>()

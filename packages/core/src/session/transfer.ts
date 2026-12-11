@@ -24,6 +24,7 @@ import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionProjector } from "./projector.js"
 import { SessionMessageTable, SessionTable } from "./sql.js"
+import { RsmSync } from "../rsm-sync/index.js"
 
 export const Data = SessionTransfer.Data
 export type Data = SessionTransfer.Data
@@ -82,8 +83,7 @@ const layer = Layer.effect(
         if (recorded) return yield* new ImportConflictError({ sessionID })
         const settled = input.data.messages.filter(isSettled)
         const messageIDs = settled.map((message) => message.id)
-        if (new Set(messageIDs).size !== messageIDs.length)
-          return yield* new MessageConflictError({ sessionID })
+        if (new Set(messageIDs).size !== messageIDs.length) return yield* new MessageConflictError({ sessionID })
         for (const batch of batches(messageIDs)) {
           const taken = yield* db
             .select({ id: SessionMessageTable.id })
@@ -198,6 +198,7 @@ const layer = Layer.effect(
                     .where(eq(SessionTable.id, sessionID))
                     .run()
                     .pipe(Effect.orDie)
+                  yield* RsmSync.capture(db, sessionID)
                 }),
             },
           )
@@ -227,7 +228,9 @@ function isSettled(message: SessionMessage.Info) {
 }
 
 function batches<T>(items: T[]) {
-  return Array.from({ length: Math.ceil(items.length / 500) }, (_, index) => items.slice(index * 500, (index + 1) * 500))
+  return Array.from({ length: Math.ceil(items.length / 500) }, (_, index) =>
+    items.slice(index * 500, (index + 1) * 500),
+  )
 }
 
 function redact(kind: string, id: string, value: string) {
