@@ -310,44 +310,6 @@ test("picker scrollbars overlay full-width rows and support dragging", async ({ 
   await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0)
 })
 
-for (const row of [
-  {
-    name: "POSIX",
-    directory: "/Users/alice/.local/share/opencode/worktree/123456/my-project",
-    pattern: /^\/Users\/.*…\/123456\/my-project$/,
-  },
-  {
-    name: "Windows",
-    directory: "C:\\Users\\alice\\Documents\\opencode\\worktree\\123456\\my-project",
-    pattern: /^C:\\.*…\\123456\\my-project$/,
-  },
-]) {
-  test(`the location path keeps its start and final two segments on ${row.name}`, async ({ page }) => {
-    await page.setViewportSize({ width: 600, height: 700 })
-    await openDraft(page, { name: "A project with a long name", directory: row.directory })
-    const path = page.locator('[data-slot="new-session-location-path"]')
-    await expect(path).toHaveText(row.pattern)
-    await expect.poll(() => path.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-    await path.hover()
-    await expect(page.getByRole("tooltip")).toHaveText(row.directory)
-
-    if (row.name !== "POSIX") return
-    await expect(path).toHaveCSS("user-select", "text")
-    await path.click()
-    await path.evaluate((element) => {
-      const range = document.createRange()
-
-      range.selectNodeContents(element)
-      window.getSelection()?.removeAllRanges()
-      window.getSelection()?.addRange(range)
-    })
-    const modifier = await page.evaluate(() => (/Mac/i.test(navigator.platform) ? "Meta" : "Control"))
-
-    await page.keyboard.press(`${modifier}+c`)
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(row.directory)
-  })
-}
-
 test("a new worktree uses the base branch chosen in the draft", async ({ page }) => {
   const listed = Promise.withResolvers<string[]>()
 

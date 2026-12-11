@@ -35,6 +35,19 @@ export function createAgentInstallations(db: Database) {
         .where(and(scopeOf(scope), isNotNull(rsmInstall.manifest)))
         .all()
     },
+    /** Every manifest this account saved, decoded. A row whose manifest no longer decodes is left out. */
+    manifests(scope: Scope) {
+      return db
+        .select({ manifest: rsmInstall.manifest })
+        .from(rsmInstall)
+        .where(and(scopeOf(scope), isNotNull(rsmInstall.manifest)))
+        .all()
+        .flatMap((row) => {
+          const manifest = Option.getOrUndefined(decodeManifest(row.manifest))
+
+          return manifest ? [manifest] : []
+        })
+    },
     get(scope: Scope, id: string) {
       const row = db
         .select({ revision: rsmInstall.revision, manifest: rsmInstall.manifest })

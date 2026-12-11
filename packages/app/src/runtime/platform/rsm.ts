@@ -121,6 +121,43 @@ export type RsmWorkbench =
   | { status: "ready"; agents: readonly RsmWorkbenchAgent[]; installed: readonly string[] }
   | { status: "failed" | "forbidden" | "expired" }
 
+/** One tool an agent's server manifest declares. Only a `local` execution runs on this desktop. */
+export type RsmCatalogTool = {
+  readonly id: string
+  readonly required: boolean
+  readonly execution: string
+  readonly compatibility: string
+}
+
+/** One skill an agent's server manifest declares. */
+export type RsmCatalogSkill = {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly required: boolean
+  readonly platform: string
+  readonly dependencies: readonly string[]
+  /** Dependencies the manifest itself reports as missing on this platform. */
+  readonly missing: readonly string[]
+  readonly files: number
+}
+
+/** What the server declares for one installed agent, plus the MCP servers this desktop connects for it. */
+export type RsmCatalogAgent = {
+  readonly id: string
+  readonly name: string
+  readonly tools: readonly RsmCatalogTool[]
+  readonly skills: readonly RsmCatalogSkill[]
+  readonly mcp: readonly string[]
+  readonly toolsEnumerated: boolean
+  readonly withheld: readonly string[]
+  readonly invalid: readonly { id: string; code: string }[]
+}
+
+export type RsmAgentCatalog =
+  | { status: "ready"; agents: readonly RsmCatalogAgent[] }
+  | { status: "expired" | "forbidden" | "unavailable" | "failed" }
+
 export type RsmAgentRequest = {
   origin: string
   userId: string
@@ -144,9 +181,60 @@ export type RsmAgentResult =
         | "failed"
     }
 
+/** One local SAP MCP gateway the desktop supervises. */
+export type RsmSapServer = {
+  id: "abap" | "pyrfc"
+  url: string
+  status: "stopped" | "starting" | "running" | "failed" | "external"
+  detail?: string
+}
+
+export type RsmSapSettings = {
+  enabled: boolean
+  root: string
+  configured: boolean
+  abapPort: number
+  pyrfcPort: number
+  host: string
+  port: number
+  sysnr: string
+  client: string
+  user: string
+  hasPassword: boolean
+  https: boolean
+  insecure: boolean
+  language: string
+  agents: readonly string[]
+}
+
+export type RsmSapStatus = {
+  settings: RsmSapSettings
+  servers: readonly RsmSapServer[]
+}
+
+/** A partial update. An absent field is unchanged; `password: ""` clears the stored one. */
+export type RsmSapUpdate = Partial<{
+  enabled: boolean
+  root: string
+  abapPort: number
+  pyrfcPort: number
+  host: string
+  port: number
+  sysnr: string
+  client: string
+  user: string
+  password: string
+  https: boolean
+  insecure: boolean
+  language: string
+  agents: string[]
+}>
+
 export type RsmPlatform = {
   agentAction(request: RsmAgentRequest): Promise<RsmAgentResult>
   listWorkbench(): Promise<RsmWorkbench>
+  /** The skills and tools the server declares for every agent this account installed. */
+  agentCatalog(): Promise<RsmAgentCatalog>
   agentAvatar(id: string): Promise<string | null>
   status(): Promise<RsmStatus>
   setServer(origin: string): Promise<RsmStatus>
@@ -158,4 +246,8 @@ export type RsmPlatform = {
   logout(): Promise<RsmStatus>
   /** Every snapshot the main process publishes, for every window. */
   onChanged(listener: (status: RsmStatus) => void): () => void
+  sapStatus(): Promise<RsmSapStatus>
+  setSapConfig(update: RsmSapUpdate): Promise<RsmSapStatus>
+  restartSap(): Promise<RsmSapStatus>
+  onSapChanged(listener: (status: RsmSapStatus) => void): () => void
 }

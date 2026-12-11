@@ -82,7 +82,14 @@ export const SettingsModels: Component<{
     if (!raw) return language.t("settings.models.titleModel.automatic")
     const item = selectedTitleModel()
 
-    return item ? item.name : raw
+    if (item) return item.name
+    const ref = parseTitleModelRef(raw)
+
+    // A model the picker does not offer still names itself; the provider prefix is routing detail from the config
+    // file and is not something this row should show.
+    if (!ref) return raw
+
+    return ref.variant ? `${ref.modelID} (${ref.variant})` : ref.modelID
   })
 
   const openTitleModelPicker = () => {

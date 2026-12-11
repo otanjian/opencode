@@ -245,7 +245,10 @@ const layer = Layer.effect(
           .run(
             ChildProcess.make(windows ? command : "bash", windows ? [] : ["-lc", command], {
               cwd: result.directory,
+              // Both spellings: scripts written before the RDAI rename keep reading the OPENCODE_* pair.
               env: {
+                RDAI_WORKTREE_BASE: sourceDirectory,
+                RDAI_WORKTREE_PATH: result.directory,
                 OPENCODE_WORKTREE_BASE: sourceDirectory,
                 OPENCODE_WORKTREE_PATH: result.directory,
               },

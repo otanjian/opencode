@@ -2,7 +2,7 @@ import type { UsageLimitsInfo } from "@opencode/client/promise"
 import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
 import { DialogLabRuntime, LAB_LOCKED_SERVER, LAB_SERVER } from "@/lab/dialog-runtime"
 import type { Platform } from "@/runtime/platform/platform"
-import type { RsmStatus } from "@/runtime/platform/rsm"
+import type { RsmSapStatus, RsmStatus } from "@/runtime/platform/rsm"
 import { ServerConnection } from "@/runtime/server/registry"
 import { SettingsScreen } from "@/settings/shell"
 import { SettingsSurfaceProvider, type SettingsRootTab } from "@/settings/surface"
@@ -124,6 +124,30 @@ const memberAccount = {
 }
 
 /** The enterprise account as a lab Platform, so the account page renders without the desktop main process. */
+const sapSnapshot = async (): Promise<RsmSapStatus> => ({
+  settings: {
+    enabled: true,
+    root: "/Users/you/rsmCode",
+    configured: true,
+    abapPort: 8110,
+    pyrfcPort: 8200,
+    host: "",
+    port: 44300,
+    sysnr: "00",
+    client: "",
+    user: "",
+    hasPassword: false,
+    https: true,
+    insecure: false,
+    language: "EN",
+    agents: ["sap-assistant"],
+  },
+  servers: [
+    { id: "abap", url: "http://127.0.0.1:8110/mcp", status: "running" },
+    { id: "pyrfc", url: "http://127.0.0.1:8200/mcp", status: "external", detail: "Port 8200 is already serving." },
+  ],
+})
+
 function accountPlatform(status: RsmStatus): Platform {
   const respond = async () => status
 
@@ -135,6 +159,7 @@ function accountPlatform(status: RsmStatus): Platform {
     rsm: {
       agentAction: async () => ({ status: "runtime-missing" }),
       listWorkbench: async () => ({ status: "ready", agents: [], installed: [] }),
+      agentCatalog: async () => ({ status: "ready", agents: [] }),
       agentAvatar: async () => null,
       status: respond,
       setServer: respond,
@@ -145,6 +170,10 @@ function accountPlatform(status: RsmStatus): Platform {
       refreshModel: respond,
       logout: respond,
       onChanged: () => () => undefined,
+      sapStatus: sapSnapshot,
+      setSapConfig: sapSnapshot,
+      restartSap: sapSnapshot,
+      onSapChanged: () => () => undefined,
     },
   }
 }

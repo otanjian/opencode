@@ -27,7 +27,9 @@ test("shows the selected tenant and its role permission items", async ({ mount }
 test("shows a platform administrator whose tenant returned no role permission items", async ({ mount }) => {
   const component = await mount("app-dialog-settings--enterprise-account-admin")
 
-  await expect(component.locator(".settings-account-tag")).toHaveText("Platform administrator")
+  await expect(component.locator(".settings-account-identity .settings-account-tag")).toHaveText(
+    "Platform administrator",
+  )
   await expect(component.getByText("Every permission is effective for a platform administrator.")).toBeVisible()
   await expect(component.locator(".settings-account-permission")).toHaveCount(0)
 })

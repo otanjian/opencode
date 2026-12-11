@@ -2,7 +2,15 @@ import type { DesktopMenuAction, DesktopZoomLevel } from "@opencode/app/desktop-
 import type { DesktopNativeBundle } from "@opencode/app/i18n/desktop-native"
 import type { StorageSnapshot } from "../shared/ipc-transport"
 import type { WindowBootstrap } from "../shared/window-bootstrap"
-import type { RsmAgentRequest, RsmAgentResult, RsmStatus, RsmWorkbench } from "../shared/ipc-rpc/rsm"
+import type {
+  RsmAgentCatalog,
+  RsmAgentRequest,
+  RsmAgentResult,
+  RsmSapStatus,
+  RsmSapUpdate,
+  RsmStatus,
+  RsmWorkbench,
+} from "../shared/ipc-rpc/rsm"
 import type {
   ClipboardImage,
   DirectoryPickerOptions,
@@ -97,6 +105,7 @@ export type ElectronAPI = {
   rsm: {
     agentAction(request: RsmAgentRequest): Promise<RsmAgentResult>
     listWorkbench(): Promise<RsmWorkbench>
+    agentCatalog(): Promise<RsmAgentCatalog>
     agentAvatar(id: string): Promise<string | null>
     status(): Promise<RsmStatus>
     setServer(origin: string): Promise<RsmStatus>
@@ -107,5 +116,9 @@ export type ElectronAPI = {
     refreshModel(): Promise<RsmStatus>
     logout(): Promise<RsmStatus>
     onChanged(cb: (status: RsmStatus) => void): () => void
+    sapStatus(): Promise<RsmSapStatus>
+    setSapConfig(update: RsmSapUpdate): Promise<RsmSapStatus>
+    restartSap(): Promise<RsmSapStatus>
+    onSapChanged(cb: (status: RsmSapStatus) => void): () => void
   }
 }

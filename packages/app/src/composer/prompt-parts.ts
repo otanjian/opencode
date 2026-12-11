@@ -1,5 +1,12 @@
 import type { PromptAttachmentReference } from "./comment-note"
-import type { AttachmentMentionPart, ContentPart, ImageAttachmentPart, PathAttachmentPart, Prompt } from "./state"
+import type {
+  AttachmentMentionPart,
+  ComposerState,
+  ContentPart,
+  ImageAttachmentPart,
+  PathAttachmentPart,
+  Prompt,
+} from "./state"
 import { parseSessionMention, serializeSessionMention } from "@opencode/util/session-mention"
 
 export type InlinePart = Exclude<ContentPart, ImageAttachmentPart | PathAttachmentPart>
@@ -29,6 +36,24 @@ export function serializePrompt(prompt: Prompt): Prompt {
 /** Parts that sit beside the text rather than inside it. */
 export function isAttachment(part: ContentPart): part is ImageAttachmentPart | PathAttachmentPart {
   return part.type === "image" || part.type === "path"
+}
+
+/** The trimmed inline text of a draft, for its preview and for telling an untouched draft from one in use. */
+export function composerText(state: ComposerState | undefined) {
+  return (state?.current() ?? [])
+    .flatMap((part) => (part.type === "text" ? [part.content] : []))
+    .join("")
+    .trim()
+}
+
+/** Whether a draft holds anything worth keeping: text, an attachment or a context item. */
+export function composerHolds(state: ComposerState | undefined) {
+  if (!state) return false
+
+  return (
+    state.current().some((part) => part.type !== "text" || part.content.trim().length > 0) ||
+    state.context.items().length > 0
+  )
 }
 
 export function mergeAdjacentText(prompt: Prompt): Prompt {

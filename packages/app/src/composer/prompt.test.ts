@@ -2,9 +2,36 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import type { SessionMessageUser } from "@opencode/client/promise"
 import { extractPromptContext, extractPromptFromMessage, type PromptSource } from "./prompt"
-import { attachmentMentionLabels, withoutAgentQuery } from "./prompt-parts"
+import { attachmentMentionLabels, composerHolds, withoutAgentQuery } from "./prompt-parts"
+import { createMemoryComposerState } from "./state"
 import { buildPromptRequest } from "./request"
 import { contextItemKey, Prompt } from "./schema"
+
+test("draft cleanup preserves every inline reference and only discards empty text", () => {
+  const references = Schema.decodeUnknownSync(Prompt)([
+    { type: "agent", name: "review", content: "@review", start: 0, end: 7 },
+    { type: "skill", id: "review", name: "review", content: "$review", start: 0, end: 7 },
+    { type: "session", id: "ses_0123456789abcdefghijklmnop", content: "@chat", start: 0, end: 5 },
+    { type: "file", path: "/repo/a.ts", content: "@a.ts", start: 0, end: 5 },
+    {
+      type: "attachment",
+      attachmentID: "attachment-1",
+      filename: "a.pdf",
+      mime: "application/pdf",
+      content: "@a.pdf",
+      start: 0,
+      end: 6,
+    },
+    { type: "path", id: "path-1", filename: "a.ts", mime: "text/plain", path: "/repo/a.ts" },
+  ])
+
+  for (const reference of references) {
+    expect(composerHolds(createMemoryComposerState({ prompt: [reference] }))).toBe(true)
+  }
+
+  expect(composerHolds(createMemoryComposerState({ prompt: " \n " }))).toBe(false)
+  expect(composerHolds(createMemoryComposerState({ prompt: "keep this" }))).toBe(true)
+})
 
 test("selecting an installed agent removes only the matching query and keeps the attachment", () => {
   const attachment = {

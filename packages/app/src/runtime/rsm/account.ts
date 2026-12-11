@@ -1,6 +1,7 @@
+import { Option, Schema } from "effect"
 import { createSignal, onCleanup, onMount } from "solid-js"
 import { usePlatform } from "@/runtime/platform/platform"
-import type { RsmFailure, RsmModelFailure, RsmStatus } from "@/runtime/platform/rsm"
+import type { RsmFailure, RsmModelFailure, RsmSapStatus, RsmSapUpdate, RsmStatus } from "@/runtime/platform/rsm"
 
 /**
  * The account view's state: the last snapshot the main process published, and the calls that change it.
@@ -11,6 +12,9 @@ export function createRsmAccount() {
   const platform = usePlatform()
   const rsm = platform.rsm
   const [status, setStatus] = createSignal<RsmStatus>()
+  const [sap, setSap] = createSignal<RsmSapStatus>()
+  const [sapError, setSapError] = createSignal<RsmSapErrorKey>()
+  const [sapBusy, setSapBusy] = createSignal(false)
 
   onMount(() => {
     if (!rsm) return
@@ -24,6 +28,10 @@ export function createRsmAccount() {
       if (live) setStatus(next)
     })
 
+    const stopSap = rsm.onSapChanged((next) => {
+      if (live) setSap(next)
+    })
+
     void rsm
       .status()
       .then((next) => {
@@ -31,9 +39,17 @@ export function createRsmAccount() {
       })
       .catch(() => undefined)
 
+    void rsm
+      .sapStatus()
+      .then((next) => {
+        if (live) setSap(next)
+      })
+      .catch(() => undefined)
+
     onCleanup(() => {
       live = false
       stop()
+      stopSap()
     })
   })
 
@@ -47,9 +63,35 @@ export function createRsmAccount() {
 
   // A rejected call (the state moved under the window) leaves the published snapshot as the truth.
   const perform = (action: () => Promise<RsmStatus>) => {
-    void action()
-      .then(setStatus)
-      .catch(refresh)
+    void action().then(setStatus).catch(refresh)
+  }
+
+  const refreshSap = () => {
+    if (!rsm) return
+    void rsm
+      .sapStatus()
+      .then(setSap)
+      .catch(() => undefined)
+  }
+
+  const performSap = (action: () => Promise<RsmSapStatus>): Promise<boolean> => {
+    setSapBusy(true)
+    setSapError(undefined)
+
+    return action()
+      .then(
+        (next) => {
+          setSap(next)
+
+          return true
+        },
+        (error) => {
+          setSapError(sapErrorKey(error))
+
+          return false
+        },
+      )
+      .finally(() => setSapBusy(false))
   }
 
   return {
@@ -62,10 +104,39 @@ export function createRsmAccount() {
     revalidate: () => rsm && perform(() => rsm.revalidate()),
     refreshModel: () => rsm && perform(() => rsm.refreshModel()),
     signOut: () => rsm && perform(() => rsm.logout()),
+    sap,
+    sapError,
+    sapBusy,
+    refreshSap,
+    saveSap: (update: RsmSapUpdate) => rsm && performSap(() => rsm.setSapConfig(update)),
+    restartSap: () => rsm && performSap(() => rsm.restartSap()),
   }
 }
 
 export type RsmAccountStore = ReturnType<typeof createRsmAccount>
+
+/** The copy for a rejected SAP settings call, as an i18n key. */
+export type RsmSapErrorKey =
+  | "settings.account.sap.invalid"
+  | "settings.account.sap.unavailable"
+  | "settings.account.sap.secureStorageUnavailable"
+  | "settings.account.sap.failed"
+
+const decodeSapFailure = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.optional(Schema.String) }))
+
+// SAFETY: an IPC rejection's reason is unknown by contract; this is the boundary that reads its schema-checked code.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- see SAFETY above
+export function sapErrorKey(error: unknown): RsmSapErrorKey {
+  const code = Option.getOrUndefined(decodeSapFailure(error))?.code
+
+  if (code === "sap-invalid") return "settings.account.sap.invalid"
+
+  if (code === "sap-unavailable") return "settings.account.sap.unavailable"
+
+  if (code === "sap-secure-storage-unavailable") return "settings.account.sap.secureStorageUnavailable"
+
+  return "settings.account.sap.failed"
+}
 
 /** The copy for a verification failure, shared by the account settings and the sign-in gate. */
 export function rsmFailureKey(failure: RsmFailure) {

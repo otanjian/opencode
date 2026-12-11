@@ -39,6 +39,7 @@ import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/shel
 import { useGlobal } from "@/runtime/server/runtime"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { tabKey, useTabs, type Tab } from "@/shell/tabs/tabs"
+import { composerHolds } from "@/composer/prompt-parts"
 import type { ComposerState } from "@/composer/persistence"
 import "./titlebar.css"
 import { MobileDrawer, MobileDrawerContent, MobileDrawerLabel, MobileDrawerTrigger } from "@/shell/mobile-drawer"
@@ -349,7 +350,23 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
               }
             }
 
-            const openNewTab = () => openDraft(uuid())
+            // Clicking New session while an untouched draft is already on screen keeps that draft instead of
+            // opening another empty one.
+            const openNewTab = () => {
+              const route = layout.route()
+
+              if (route.type === "draft") {
+                const active = tabs.visible.find((tab) => tab.type === "draft" && tab.draftID === route.draftID)
+
+                if (
+                  active?.type === "draft" &&
+                  !composerHolds(tabs.stateValue<ComposerState>(active, "prompt"))
+                )
+                  return
+              }
+
+              openDraft(uuid())
+            }
 
             const toggleHome = () => tabs.toggleHome({ home: layout.route().type === "home", current: currentTab() })
 
@@ -1158,11 +1175,6 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                         </Show>
                         <Show when={!mobile()}>
                           <div class="flex-1" />
-                        </Show>
-                        <Show when={!props.verticalTabs}>
-                          <div class="relative z-20 flex shrink-0 items-center justify-end gap-0 overflow-visible">
-                            <TitlebarItems items={titlebarItems} />
-                          </div>
                         </Show>
                       </div>
                     )

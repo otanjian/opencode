@@ -23,17 +23,24 @@ export function enterpriseEnabled(flags: string | undefined, bundledDefault = fa
  * Whether the desktop syncs the account's managed default model.
  *
  * The flag follows the repository defaults: on in local and dev builds, off in releases, overridable through
- * `OPENCODE_FLAGS` like every other flag. It is independent of `rsm_desktop`, which only reveals enterprise settings.
+ * `OPENCODE_FLAGS` like every other flag. An enterprise build is the exception: the managed model is the product's
+ * own model source there, so it syncs unless the flag is turned off explicitly. It is independent of `rsm_desktop`,
+ * which only reveals enterprise settings.
  */
-export function modelSyncEnabled(env: NodeJS.ProcessEnv, channel?: string) {
-  return syncEnabled("rsm_model_sync", env, channel)
+export function modelSyncEnabled(env: NodeJS.ProcessEnv, channel?: string, bundledDefault = false) {
+  return syncEnabled("rsm_model_sync", env, channel, bundledDefault)
 }
 
 export function chatSyncEnabled(env: NodeJS.ProcessEnv, channel?: string) {
   return syncEnabled("rsm_chat_sync", env, channel)
 }
 
-function syncEnabled(flag: "rsm_model_sync" | "rsm_chat_sync", env: NodeJS.ProcessEnv, channel?: string) {
+function syncEnabled(
+  flag: "rsm_model_sync" | "rsm_chat_sync",
+  env: NodeJS.ProcessEnv,
+  channel?: string,
+  bundledDefault = false,
+) {
   const tokens = (env.OPENCODE_FLAGS ?? "")
     .split(",")
     .map((token) => token.trim())
@@ -45,7 +52,7 @@ function syncEnabled(flag: "rsm_model_sync" | "rsm_chat_sync", env: NodeJS.Proce
 
   const build = channel ?? env.OPENCODE_CHANNEL ?? desktopChannel()
 
-  return build === "local" || build === "dev"
+  return bundledDefault || build === "local" || build === "dev"
 }
 
 /** The channel electron-vite embeds in the main bundle; absent when this module runs outside the desktop build. */

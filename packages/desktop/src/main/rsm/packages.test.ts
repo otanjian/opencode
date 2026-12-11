@@ -223,3 +223,49 @@ test("the managed runtime document carries the model metadata and never the key"
   })
   expect(JSON.stringify(document)).not.toContain("sk-synthetic-desktop-model-key")
 })
+
+test("an agent bound to local MCP servers receives them in its runtime document", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "rdai-local-mcp-"))
+  const reachedLauncher = new Error("Reached the local session launcher")
+  const server = { type: "remote", url: "http://127.0.0.1:8200/mcp", codemode: false }
+
+  const runtime = createDesktopRuntime({
+    root,
+    home: root,
+    command: () => Promise.reject(reachedLauncher),
+    credential: () => {},
+    changed: () => {},
+    mcp: (manifest) => (manifest.agent_id === "sap-assistant" ? { "sap-pyrfc": server } : undefined),
+  })
+
+  try {
+    await expect(
+      runtime.activate(
+        { action: "launch", origin: "https://example.test", userId: "member", tenantId: "team", id: "example" },
+        {
+          protocol_version: 1,
+          instance_id: "instance",
+          tenant_id: "team",
+          agent_id: "sap-assistant",
+          manifest_revision: "v1",
+          name: "SAP 智能普通助手",
+          description: "",
+          instructions: "Call SAP",
+          model_preference: null,
+          tools: [],
+          skills: [],
+          requirements: { tools_enumerated: true, withheld_skills: [], invalid_skills: [] },
+          compatibility: { executable: true, reason: "", unsupported: [] },
+        },
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toBe(reachedLauncher)
+
+    const [document] = await Array.fromAsync(new Bun.Glob("**/config/opencode.json").scan({ cwd: root }))
+
+    expect(await Bun.file(path.join(root, document)).json()).toMatchObject({ mcp: { servers: { "sap-pyrfc": server } } })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

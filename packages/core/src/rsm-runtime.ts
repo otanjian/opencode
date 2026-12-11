@@ -19,10 +19,16 @@ let runtime: Bound | undefined
  */
 let managed: RsmModel.Managed | undefined
 
+// MCP tools are registered as `<server namespace>_<tool>`, the registry's effective name. A bound server owns that
+// prefix, which is how a local MCP tool reaches the agent without being listed in the server's tool catalog.
+const mcpPrefix = (server: string) => server.replace(/[^a-zA-Z0-9_-]/g, "_") + "_"
+const boundMcp = (name: string) => (runtime?.binding.mcp ?? []).some((server) => name.startsWith(mcpPrefix(server)))
+
 export function bind(binding: RsmBinding, authorize: Bound["authorize"]) {
   if (runtime) throw new Error("Enterprise service is already bound")
   const agent = Agent.Info.default(Agent.ID.make(binding.id))
   const tools = [...new Set([...RsmLocalTools, ...Object.keys(binding.tools)])]
+  const mcp = (binding.mcp ?? []).map((server) => mcpPrefix(server) + "*")
   runtime = {
     binding,
     authorize,
@@ -45,6 +51,7 @@ export function bind(binding: RsmBinding, authorize: Bound["authorize"]) {
       permissions: [
         { action: "*", resource: "*", effect: "deny" },
         ...tools.map((action) => ({ action, resource: "*", effect: "allow" as const })),
+        ...mcp.map((action) => ({ action, resource: "*", effect: "allow" as const })),
         { action: "external_directory", resource: "*", effect: "ask" },
         ...binding.skills.map((skill) => ({ action: "skill", resource: skill.name, effect: "allow" as const })),
         ...agent.permissions.slice(1).filter((rule) => tools.includes(rule.action)),
@@ -66,6 +73,7 @@ export function setManagedModel(config: RsmModel.Managed | null) {
 export const allowsTool = (name: string) =>
   !runtime ||
   RsmLocalTools.some((tool) => tool === name) ||
+  boundMcp(name) ||
   Object.hasOwn(runtime.binding.tools, name) ||
   (name === "skill" && runtime.binding.skills.length > 0)
 
@@ -85,7 +93,7 @@ export async function requireTool(agent: string, name: string, input?: unknown) 
   if (!runtime) return
   const remote = runtime.binding.tools[name]
   if (runtime.agent.id !== agent) throw new Error("Enterprise agent tool is unavailable")
-  if (RsmLocalTools.some((tool) => tool === name)) {
+  if (RsmLocalTools.some((tool) => tool === name) || boundMcp(name)) {
     // Revalidate the agent's entitlement without treating a local tool as an enterprise catalog resource.
     await requireModel(agent)
     return

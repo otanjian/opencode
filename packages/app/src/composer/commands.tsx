@@ -1,5 +1,6 @@
 import { useCommand, type CommandOption } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
+import { usePlatform } from "@/runtime/platform/platform"
 import { DialogSelectModel } from "@/providers/models/select-dialog"
 import { useLocal, type ModelSelection } from "@/providers/models/selection"
 import { useDialog } from "@opencode/ui/context/dialog"
@@ -23,6 +24,7 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
   const command = useCommand()
   const dialog = useDialog()
   const language = useLanguage()
+  const platform = usePlatform()
   const local = useLocal()
   const workspace = useWorkspaceLocation()
   const { params } = useSessionLayout()
@@ -122,20 +124,26 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
       keybind: "shift+mod+d",
       onSelect: () => model.variant.cycle(),
     }),
-    viewCommand({
-      id: "usage.view",
-      title: language.t("command.usage.view"),
-      description: language.t("command.usage.view.description"),
-      slash: "usage",
-      onSelect: () => void viewUsage(),
-    }),
-    providerCommand({
-      id: "provider.connect",
-      title: language.t("command.provider.connect"),
-      description: language.t("command.provider.connect.description"),
-      slash: "connect",
-      onSelect: connectProvider,
-    }),
+    // RDAI desktop bills and provisions models through the enterprise server, so the upstream usage and
+    // provider-login commands would only be dead ends there.
+    ...(platform.rsm
+      ? []
+      : [
+          viewCommand({
+            id: "usage.view",
+            title: language.t("command.usage.view"),
+            description: language.t("command.usage.view.description"),
+            slash: "usage",
+            onSelect: () => void viewUsage(),
+          }),
+          providerCommand({
+            id: "provider.connect",
+            title: language.t("command.provider.connect"),
+            description: language.t("command.provider.connect.description"),
+            slash: "connect",
+            onSelect: connectProvider,
+          }),
+        ]),
     serverCommand({
       id: "config.reload",
       title: language.t("command.config.reload"),

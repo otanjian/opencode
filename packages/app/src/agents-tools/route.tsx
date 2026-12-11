@@ -6,6 +6,8 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { installedAgentDraft } from "./draft"
 import { useTabs } from "@/shell/tabs/tabs"
 import { AgentCatalog, type OpenAgentDraft } from "./catalog"
+import { SkillCatalog } from "./skills"
+import { ToolCatalog } from "./tools"
 
 const sections = ["agents", "skills", "tools"] as const
 
@@ -42,6 +44,12 @@ export function AgentsToolsScreen() {
             <Tabs.Content value={tab} aria-label={language.t(`agentsTools.tabs.${tab}`)}>
               <Show when={tab === "agents"}>
                 <AgentCatalog openDraft={openDraft} />
+              </Show>
+              <Show when={tab === "skills"}>
+                <SkillCatalog />
+              </Show>
+              <Show when={tab === "tools"}>
+                <ToolCatalog />
               </Show>
             </Tabs.Content>
           )}

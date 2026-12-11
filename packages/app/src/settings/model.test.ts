@@ -120,7 +120,7 @@ describe("settings schema", () => {
       keybinds: {},
       permissions: { autoApprove: false, autoApproveProjects: {} },
       workspaces: { defaultDestination: "last-used", lastUsed: {} },
-      notifications: { agent: false, permissions: true, questions: true, errors: false },
+      notifications: { agent: true, permissions: true, questions: true, errors: true },
       sounds: {
         agentEnabled: true,
         agent: "staplebops-01",

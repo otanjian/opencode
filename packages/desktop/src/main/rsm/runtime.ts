@@ -11,6 +11,7 @@ import path from "node:path"
 import { createInterface } from "node:readline"
 import type { RsmAgentResult } from "../../shared/ipc-rpc/rsm"
 import type { RsmBrokerOptions } from "./broker"
+import type { RuntimeManifest } from "./client"
 import { installSkill } from "./packages"
 
 const localTools = new Map<string, string>([
@@ -37,11 +38,15 @@ export type AccountIdentity = {
  * The key is never part of this document: it arrives over the private channel and stays in process memory. The
  * account and enterprise services read this file, so their catalog exposes the same model the UI selects.
  */
-export function managedDocument(config: RsmModel.Managed) {
+export function managedDocument(
+  config: RsmModel.Managed,
+  mcp?: Readonly<Record<string, { readonly type: "remote"; readonly url: string; readonly codemode: false }>>,
+) {
   const capabilities = config.model.capabilities
 
   return {
     $schema: "https://opencode.ai/config.json",
+    ...mcpSection(mcp),
     model: `${RsmModel.providerID}/${config.model.id}`,
     provider: {
       [RsmModel.providerID]: {
@@ -66,7 +71,15 @@ export function managedDocument(config: RsmModel.Managed) {
 }
 
 /** A cleared runtime keeps a valid config document without the managed provider or default model. */
-const clearedDocument = () => ({ $schema: "https://opencode.ai/config.json" })
+const clearedDocument = (mcp?: McpServers) => ({
+  $schema: "https://opencode.ai/config.json",
+  ...mcpSection(mcp),
+})
+
+type McpServers = Readonly<Record<string, { readonly type: "remote"; readonly url: string; readonly codemode: false }>>
+
+const mcpSection = (mcp?: McpServers) =>
+  mcp && Object.keys(mcp).length > 0 ? { mcp: { servers: { ...mcp } } } : {}
 
 export function createDesktopRuntime(options: {
   root: string
@@ -75,6 +88,8 @@ export function createDesktopRuntime(options: {
   command: () => Promise<readonly string[]>
   credential: (url: string, password?: string) => void
   changed: () => void
+  /** Local MCP servers an agent may use, keyed by the names its binding also lists. */
+  mcp?: (manifest: RuntimeManifest) => McpServers | undefined
   sync?: {
     enabled: boolean
     sources: ReturnType<typeof createSyncSources>
@@ -85,6 +100,7 @@ export function createDesktopRuntime(options: {
 
   type Managed = {
     config: string
+    mcp?: McpServers
     send: (config: RsmModel.Managed | undefined) => void
   }
 
@@ -103,8 +119,8 @@ export function createDesktopRuntime(options: {
   // Writes for one directory are serialized so a quick refresh cannot leave the older document on disk.
   const writes = new Map<string, Promise<void>>()
 
-  function writeConfig(directory: string, config: RsmModel.Managed | undefined) {
-    const document = config ? managedDocument(config) : clearedDocument()
+  function writeConfig(directory: string, config: RsmModel.Managed | undefined, mcp?: McpServers) {
+    const document = config ? managedDocument(config, mcp) : clearedDocument(mcp)
     const body = JSON.stringify(document, null, 2)
     const previous = writes.get(directory) ?? Promise.resolve()
 
@@ -128,7 +144,7 @@ export function createDesktopRuntime(options: {
 
     for (const entry of [account, ...workers.values()]) {
       if (!entry) continue
-      void writeConfig(entry.config, next)
+      void writeConfig(entry.config, next, entry.mcp)
       entry.send(next)
     }
   }
@@ -145,8 +161,13 @@ export function createDesktopRuntime(options: {
     const revision = manifest.manifest_revision
     const server = "rsm:" + keyOf([id, revision])
     const active = workers.get(id)
+    // The agent's own MCP servers (currently the local SAP gateways) are written before its service reads the config.
+    // A gateway restart can change their URLs, so a cached service only stays when they did not.
+    const mcp = options.mcp?.(manifest)
+    const servers = JSON.stringify(mcp ?? null)
 
-    if (request.action === "launch" && active?.revision === revision) return active.ready
+    if (request.action === "launch" && active?.revision === revision && JSON.stringify(active.mcp ?? null) === servers)
+      return active.ready
 
     if (request.action === "launch" && active) active.stop()
 
@@ -219,7 +240,7 @@ export function createDesktopRuntime(options: {
     abort.addEventListener("abort", remove, { once: true })
 
     // The catalog document must exist before the service reads its configuration at boot.
-    await writeConfig(config, managedConfig)
+    await writeConfig(config, managedConfig, mcp)
     let childRef: ReturnType<typeof spawn> | undefined
 
     const ready = (async (): Promise<RsmAgentResult> => {
@@ -245,6 +266,7 @@ export function createDesktopRuntime(options: {
         instructions: manifest.instructions,
         model: model?.includes("/") ? model : null,
         tools,
+        mcp: mcp ? Object.keys(mcp) : [],
         skills,
       }
 
@@ -407,6 +429,7 @@ export function createDesktopRuntime(options: {
       stop,
       revision,
       config,
+      mcp,
       send: (next: RsmModel.Managed | undefined) => {
         if (childRef) sendModel(childRef, next)
       },

@@ -79,7 +79,9 @@ export function AutomationsScreen() {
                         ? "automations.failed"
                         : controller.loading()
                           ? "automations.loading"
-                          : "automations.empty.title",
+                          : controller.draftTarget()
+                            ? "automations.empty.title"
+                            : "automations.unavailable",
                     )}
                   </h2>
                   <Show when={controller.draftTarget() && !controller.loading() && !controller.failed()}>
@@ -91,6 +93,11 @@ export function AutomationsScreen() {
                 <Button variant="neutral" size="small" onClick={() => controller.openNewAutomation()}>
                   <Icon name="plus" size="small" />
                   {language.t("automations.empty.cta")}
+                </Button>
+              </Show>
+              <Show when={controller.failed()}>
+                <Button variant="neutral" size="small" onClick={() => controller.retry()}>
+                  {language.t("common.retry")}
                 </Button>
               </Show>
             </div>

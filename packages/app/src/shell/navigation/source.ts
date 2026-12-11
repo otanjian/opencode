@@ -3,7 +3,7 @@ import { createEffect, createMemo, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { displayName } from "@opencode/ui/project-avatar"
 import { createDraftComposerState } from "@/composer/state"
-import { isAttachment } from "@/composer/prompt-parts"
+import { composerHolds, composerText } from "@/composer/prompt-parts"
 import { useGlobal, type ServerCtx } from "@/runtime/server/runtime"
 import { ServerConnection, serverName, useServers } from "@/runtime/server/registry"
 import { sessionLabel } from "@/session/title"
@@ -134,7 +134,7 @@ export function createNavigationSource() {
 
       const text = draftText(tabs, tab)
 
-      if (!draftHolds(tabs, tab, text) && !draftSelected(layout, tab)) return []
+      if (!draftHolds(tabs, tab) && !draftSelected(layout, tab)) return []
 
       return [
         {
@@ -267,18 +267,12 @@ function draftComposer(tabs: Tabs, tab: DraftTab) {
 }
 
 function draftText(tabs: Tabs, tab: DraftTab) {
-  return draftComposer(tabs, tab)
-    .current()
-    .flatMap((part) => (part.type === "text" ? [part.content] : []))
-    .join("")
-    .trim()
+  return composerText(draftComposer(tabs, tab))
 }
 
 // A draft shows while it holds something, as in the Inbox; an empty one only while it is open on screen.
-function draftHolds(tabs: Tabs, tab: DraftTab, text: string) {
-  const composer = draftComposer(tabs, tab)
-
-  return !!text || composer.current().some(isAttachment) || composer.context.items().length > 0
+function draftHolds(tabs: Tabs, tab: DraftTab) {
+  return composerHolds(draftComposer(tabs, tab))
 }
 
 function draftSelected(layout: ReturnType<typeof useLayout>, tab: DraftTab) {

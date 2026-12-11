@@ -59,7 +59,9 @@ import {
   type Token,
 } from "@opencode/plugin/gui"
 import { OpenCode, type OpenCodeClient } from "@opencode/client/promise"
+import { Brand } from "@opencode/util/brand"
 import { useLanguage } from "@/runtime/i18n/language"
+import { brandPluginCopy } from "@/runtime/i18n/brand-copy"
 import {
   createPluginDialogState,
   transitionPluginDialog,
@@ -898,7 +900,7 @@ function createHost(input: HostInput) {
       t(key: string, params?: Record<string, string | number | boolean>) {
         const template = messages()[key]
 
-        if (template !== undefined) return resolveTemplate(template, params)
+        if (template !== undefined) return resolveTemplate(template, { product: Brand.name, ...params })
 
         // SAFETY: a key the plugin's catalog lacks is one of the app's shared keys, such as `common.*`.
         return language.t(key as Parameters<typeof language.t>[0], params)
@@ -907,7 +909,7 @@ function createHost(input: HostInput) {
         const current = messages()
         const template = current[`${key}.${pluralCategory(language.intl(), count)}`] ?? current[`${key}.other`]
 
-        if (template !== undefined) return resolveTemplate(template, { ...params, count })
+        if (template !== undefined) return resolveTemplate(template, { product: Brand.name, ...params, count })
 
         // SAFETY: a key the plugin's catalog lacks is one of the app's shared keys, such as `common.*`.
         return language.plural(key as Parameters<typeof language.plural>[0], count, params)
@@ -1090,7 +1092,7 @@ async function loadMessages(catalog: BuiltinCatalog | undefined, locale: string)
   const english = catalog?.en ?? {}
   const source = catalog?.[locale]
 
-  if (!source || locale === "en") return english
+  if (!source || locale === "en") return brandPluginCopy(english)
 
   const loaded =
     // SAFETY: a catalog entry is either inline messages or the loader of a locale module, as `BuiltinCatalog` types it.
@@ -1102,5 +1104,5 @@ async function loadMessages(catalog: BuiltinCatalog | undefined, locale: string)
         )
       : source
 
-  return { ...english, ...loaded }
+  return brandPluginCopy({ ...english, ...loaded })
 }

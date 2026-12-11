@@ -273,6 +273,20 @@ describe("model selection machine", () => {
     expect(editSelection(back, { type: "agent", agent: "build", previous: { agent: "build" } })).toBe(back)
   })
 
+  test("switching to an agent without a remembered model keeps the model in use", () => {
+    const switched = editSelection(undefined, {
+      type: "agent",
+      agent: "sap-assistant",
+      previous: { agent: "build", choice: choice("c", "high") },
+    })
+
+    expect(switched).toEqual({
+      agent: "sap-assistant",
+      choice: choice("c", "high"),
+      choices: { build: choice("c", "high") },
+    })
+  })
+
   test("the variant and preview follow the local choice, then the durable model of the same agent", () => {
     const valid = () => true
     const local = { agent: "build", choice: { ...choice("a"), variant: INHERIT_VARIANT }, choices: {} }

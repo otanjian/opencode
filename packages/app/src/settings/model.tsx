@@ -378,7 +378,8 @@ export const defaultSettings: Settings = {
   keybinds: {},
   permissions: { autoApprove: false, autoApproveProjects: {} },
   workspaces: { defaultDestination: "last-used", lastUsed: {} },
-  notifications: { agent: false, permissions: true, questions: true, errors: false },
+  // A desktop task runs unattended while the user is in another window, so its finish has to reach them.
+  notifications: { agent: true, permissions: true, questions: true, errors: true },
   sounds: {
     agentEnabled: true,
     agent: "staplebops-01",
@@ -478,10 +479,8 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       newNavigation() ? "list" : resolveSidebarOrganize(store.general?.sidebarOrganize, sidebarOrganizeOptions),
     )
 
-    const tabGroups = withFallback(
-      () => store.general?.tabGroups,
-      import.meta.env.DEV && import.meta.env.VITE_OPENCODE_TEST_FIXTURES !== "1",
-    )
+    // Tab groups stay opt-in: the initial sidebar is OpenCode's flat list of sessions.
+    const tabGroups = withFallback(() => store.general?.tabGroups, false)
 
     const showCustomAgents = withFallback(
       () => store.general?.showCustomAgents,
