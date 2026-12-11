@@ -11,7 +11,8 @@ import { createSyncSources } from "./sync-sources"
 import { Context, Effect, Layer } from "effect"
 import { RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
-import { getRendererWindows } from "../windows"
+import { getLastFocusedWindow, getRendererWindows, getWindowID } from "../windows"
+import { APP_SCHEME } from "../constants"
 import { DesktopStorage } from "../storage"
 import { createAgentInstallations } from "./installations"
 import { createRsmBroker } from "./broker"
@@ -50,6 +51,12 @@ export const layer = Layer.effect(
       runtime: runtime.activate,
       installations,
       openExternal: (url) => shell.openExternal(url),
+      returnUrl: () => {
+        const window = getLastFocusedWindow()
+
+        // This existing return route only focuses a window; authentication stays on the loopback connection.
+        return `${APP_SCHEME}://console/authorized?window=${encodeURIComponent((window && getWindowID(window)) ?? "rsm")}`
+      },
       onChange: broadcast,
       modelSync: modelSyncEnabled(process.env),
       modelConfig: runtime.setModelConfig,
