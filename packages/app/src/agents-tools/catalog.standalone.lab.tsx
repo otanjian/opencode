@@ -1,12 +1,14 @@
 import { createSignal, Show } from "solid-js"
 import { DialogLabRuntime } from "@/lab/dialog-runtime"
 import type { Platform } from "@/runtime/platform/platform"
-import type { RsmStatus, RsmWorkbench } from "@/runtime/platform/rsm"
+import type { RsmAgentCatalog, RsmStatus, RsmWorkbench } from "@/runtime/platform/rsm"
 import { AgentCatalog } from "./catalog"
+import { SkillCatalog } from "./skills"
+import { ToolCatalog } from "./tools"
 
 export default { title: "Agent directory", id: "agent-directory" }
 
-function TeamCatalog(props: { showcase?: boolean; permissions?: boolean }) {
+function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section?: "agents" | "skills" | "tools" }) {
   const teams = ["North", "South"].map((name) => ({ id: name, name, code: name }))
   let team = teams[0]!
   let notify = (_value: RsmStatus) => {}
@@ -46,6 +48,27 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean }) {
   const [opened, setOpened] = createSignal<string[]>([])
   const attempts = new Set<string>()
 
+  const sapSnapshot = async () => ({
+    settings: {
+      enabled: false,
+      root: "",
+      configured: false,
+      abapPort: 8110,
+      pyrfcPort: 8200,
+      host: "",
+      port: 44300,
+      sysnr: "00",
+      client: "",
+      user: "",
+      hasPassword: false,
+      https: true,
+      insecure: false,
+      language: "EN",
+      agents: [],
+    },
+    servers: [],
+  })
+
   const platform: Platform = {
     platform: "web",
     openExternal() {},
@@ -68,6 +91,30 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean }) {
         return installed.has(id) ? { status: "ready", localId: "native-" + id, server: "lab" } : { status: "missing" }
       },
       agentAvatar: async () => null,
+      agentCatalog: async (): Promise<RsmAgentCatalog> => ({
+        status: "ready",
+        agents: [...installed].map((id) => ({
+          id,
+          name: id,
+          tools: [{ id: "sap.adt_create_object", required: true, execution: "local", compatibility: "supported" }],
+          skills: [
+            {
+              id: "abap-create",
+              name: "abap-create",
+              description: "创建新 ABAP 对象的完整流程与规范，经 sap-abap MCP 完成生命周期。",
+              required: true,
+              platform: "posix",
+              dependencies: [],
+              missing: [],
+              files: 1,
+            },
+          ],
+          mcp: ["sap-abap", "sap-pyrfc"],
+          toolsEnumerated: true,
+          withheld: [],
+          invalid: [],
+        })),
+      }),
       setServer: snapshot,
       login: snapshot,
       logout: snapshot,
@@ -82,6 +129,10 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean }) {
           notify = () => {}
         }
       },
+      sapStatus: sapSnapshot,
+      setSapConfig: sapSnapshot,
+      restartSap: sapSnapshot,
+      onSapChanged: () => () => undefined,
       listWorkbench: async (): Promise<RsmWorkbench> => ({
         status: "ready",
         installed: [...installed],
@@ -179,13 +230,21 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean }) {
           Switch team
         </button>
       </Show>
-      <AgentCatalog
-        openDraft={async (binding) => {
-          setOpened((list) => [...list, binding.localId])
+      <Show when={!props.section || props.section === "agents"}>
+        <AgentCatalog
+          openDraft={async (binding) => {
+            setOpened((list) => [...list, binding.localId])
 
-          return true
-        }}
-      />
+            return true
+          }}
+        />
+      </Show>
+      <Show when={props.section === "skills"}>
+        <SkillCatalog />
+      </Show>
+      <Show when={props.section === "tools"}>
+        <ToolCatalog />
+      </Show>
       <output>{opened().join(",")}</output>
     </DialogLabRuntime>
   )
@@ -196,3 +255,7 @@ export const Teams = { render: () => <TeamCatalog /> }
 export const Showcase = { render: () => <TeamCatalog showcase /> }
 
 export const Permissions = { render: () => <TeamCatalog permissions /> }
+
+export const Skills = { render: () => <TeamCatalog section="skills" /> }
+
+export const Tools = { render: () => <TeamCatalog section="tools" /> }

@@ -39,7 +39,7 @@ import {
   type PromptModel,
   type Prompt,
 } from "@/composer/state"
-import { appendPrompt, promptLength } from "@/composer/prompt-parts"
+import { appendPrompt, composerHolds, promptLength } from "@/composer/prompt-parts"
 import { TabStorage } from "./schema"
 import { useCurrentRoute, type LayoutRoute } from "@/shell/state/layout"
 import {
@@ -627,7 +627,20 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         options?: { selection?: { start: number; end: number } },
       ) {
         const draftID = draft.draftID ?? uuid()
+
         const tab = { ...draft, type: "draft" as const, draftID }
+
+        // Opening a new session replaces the untouched ones: clicking New session again must not leave a trail of
+        // empty drafts in the tab list. A draft whose composer was never opened here keeps its place.
+        const stale = store.filter((item): item is DraftTab => {
+          if (item.type !== "draft" || item.draftID === draftID) return false
+          const composer = memory.get<ComposerState>(tabKey(item), "prompt")
+
+          return composer !== undefined && !composerHolds(composer)
+        })
+
+        const staleKeys = new Set(stale.map(tabKey))
+
         memory.ensure(tabKey(tab), "prompt", () => createDraftComposerState(draftID, { prompt, model }))
 
         if (options?.selection) {
@@ -638,11 +651,15 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           preview.clear()
           setStore(
             produce((tabs) => {
-              tabs.push(tab)
+              const kept = tabs.filter((item) => !staleKeys.has(tabKey(item)))
+
+              tabs.splice(0, tabs.length, ...kept, tab)
             }),
           )
           navigate(draftHref(draftID))
         })
+
+        stale.forEach(disposeTab)
 
         return tab
       },

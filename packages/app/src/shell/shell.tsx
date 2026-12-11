@@ -17,6 +17,7 @@ import { useSettingsSurface } from "@/settings/surface"
 import { useSettings } from "@/settings/model"
 import { PluginServerCover } from "@/runtime/plugin/server-shell"
 import { PluginSlot } from "@/runtime/plugin/render"
+import { TitlebarItems, useTitlebarItems } from "@/runtime/plugin/titlebar-items"
 import { COMMAND_SEARCH_ID, useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import {
@@ -150,6 +151,7 @@ function MainShell(props: ParentProps) {
   const language = useLanguage()
   const dialog = useDialog()
   const layout = useLayout()
+  const titlebarItems = useTitlebarItems()
   const mobile = createMediaQuery("(max-width: 767px)")
 
   createTipToasts()
@@ -424,6 +426,12 @@ function MainShell(props: ParentProps) {
       <div data-slot="composer-touch-bar-mount" class="order-last shrink-0" />
       <PluginSlot at="window.bottom" input={{}} />
       <Show when={!verticalTabs() || !preferences.appearance.sidebarOpen()}>
+        {/* Above the account row, so an available update shows where the app's identity lives. */}
+        <Show when={titlebarItems.ids().length > 0}>
+          <div data-slot="compact-titlebar-items" class="flex w-full shrink-0 flex-col items-start px-2">
+            <TitlebarItems items={titlebarItems} vertical />
+          </div>
+        </Show>
         <SidebarAccount compact />
       </Show>
       <ToastRegion />

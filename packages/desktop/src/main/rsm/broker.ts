@@ -3,7 +3,14 @@ import type { RsmModel } from "@opencode/schema/rsm-model"
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
-import type { RsmAgentRequest, RsmAgentResult, RsmError, RsmStatus, RsmWorkbench } from "../../shared/ipc-rpc/rsm"
+import type {
+  RsmAgentCatalog,
+  RsmAgentRequest,
+  RsmAgentResult,
+  RsmError,
+  RsmStatus,
+  RsmWorkbench,
+} from "../../shared/ipc-rpc/rsm"
 import { nativeT } from "../native/translations"
 import {
   AUTHORIZE_TIMEOUT_MS,
@@ -65,6 +72,8 @@ export type RsmBrokerOptions = {
     stop(): void
     endpoint(): { readonly url: string; readonly directory: string; readonly name: string } | undefined
   }
+  /** MCP server names this desktop connects for an agent, so its catalog lists the sources it actually has. */
+  readonly catalogMcp?: (manifest: RuntimeManifest) => readonly string[]
 }
 
 /** A request the renderer may not make in the current state, reported to it by code. */
@@ -610,6 +619,75 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       return {
         ...result,
         installed: result.agents.filter((agent) => Object.hasOwn(installed, agent.id)).map((agent) => agent.id),
+      }
+    },
+
+    /**
+     * The skills and tools the server declares for every agent this account installed.
+     *
+     * The server is asked each time so a skill or tool added there shows without a reinstall; a saved manifest stands
+     * in only for the agent whose manifest could not be read now.
+     */
+    async agentCatalog(): Promise<RsmAgentCatalog> {
+      if (state.status !== "signed-in") return { status: "expired" }
+
+      if (!state.tenantId || state.permission.status !== "verified") return { status: "forbidden" }
+
+      if (!options.installations) return { status: "unavailable" }
+
+      const session = state
+      const scope = { origin, userId: session.account.userId, tenantId: state.tenantId }
+      const saved = options.installations.manifests(scope)
+
+      if (saved.length === 0) return { status: "ready", agents: [] }
+      const signal = agentScope.signal
+      const instance = await readRuntimeInstance(origin, session.token, signal)
+
+      if (instance.status === "expired") {
+        dispatch({ type: "account.failed", attempt: session.attempt, failure: { code: "session-expired" } })
+
+        return { status: "expired" }
+      }
+
+      const manifests = await Promise.all(
+        saved.map(async (manifest) => {
+          if (instance.status !== "ready") return manifest
+          const input = { ...scope, id: manifest.agent_id, action: "install" as const }
+          const fresh = await readAgentManifest(input, session.token, instance.instanceId, signal)
+
+          return fresh.status === "ready" ? fresh.manifest : manifest
+        }),
+      )
+
+      // A logout, tenant switch or session replacement finishes while the manifests are being read.
+      if (state !== session || signal.aborted) return { status: "failed" }
+
+      return {
+        status: "ready",
+        agents: manifests.map((manifest) => ({
+          id: manifest.agent_id,
+          name: manifest.name,
+          tools: manifest.tools.map((tool) => ({
+            id: tool.tool_id,
+            required: tool.required,
+            execution: tool.execution,
+            compatibility: tool.compatibility,
+          })),
+          skills: manifest.skills.map((skill) => ({
+            id: skill.resource_id,
+            name: skill.name,
+            description: skill.description,
+            required: skill.required,
+            platform: skill.platform,
+            dependencies: skill.dependencies,
+            missing: skill.missing_dependencies,
+            files: skill.resources.length,
+          })),
+          mcp: [...(options.catalogMcp?.(manifest) ?? [])],
+          toolsEnumerated: manifest.requirements.tools_enumerated,
+          withheld: manifest.requirements.withheld_skills,
+          invalid: manifest.requirements.invalid_skills.map((item) => ({ id: item.resource_id, code: item.code })),
+        })),
       }
     },
 

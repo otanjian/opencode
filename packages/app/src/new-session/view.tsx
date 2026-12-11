@@ -2,9 +2,7 @@ import { Tooltip } from "@opencode/ui/tooltip"
 import { Icon } from "@opencode/ui/icon"
 import { Keybind } from "@opencode/ui/keybind"
 import { useCommand } from "@/shell/commands/command"
-import { Match, Show, Switch, createComputed, createMemo, createSignal, onCleanup, untrack } from "solid-js"
-import { createStore } from "solid-js/store"
-import { createResizeObserver } from "@solid-primitives/resize-observer"
+import { Match, Show, Switch, createComputed, createSignal, onCleanup, untrack } from "solid-js"
 import {
   displayName,
   getProjectAvatarGenerated,
@@ -168,29 +166,6 @@ function NewSessionTips(props: { selection: ComposerModel["model"]["selection"];
   return <ProviderTip tip={tip} selection={props.selection} onDone={props.onDone} />
 }
 
-// Keeps as many leading segments as fit, then "…/", then the last two segments. The cut always lands on a slash.
-function fitPath(value: string, width: number, font: string) {
-  const separator = value.includes("/") ? "/" : "\\"
-  const parts = value.split(separator)
-  const context = document.createElement("canvas").getContext("2d")
-
-  if (!context) return { text: value, minimum: 0 }
-  context.font = font
-  const fits = (text: string) => context.measureText(text).width <= width
-  const first = parts[0] === "" ? 2 : 1
-
-  const candidates = Array.from({ length: Math.max(0, parts.length - 2 - first) }, (_, index) =>
-    [...parts.slice(0, parts.length - 3 - index), "…", ...parts.slice(-2)].join(separator),
-  )
-
-  const minimum = candidates.at(-1) ?? value
-
-  return {
-    text: !width || fits(value) ? value : (candidates.find(fits) ?? minimum),
-    minimum: context.measureText(minimum).width,
-  }
-}
-
 const TRIGGER =
   "flex h-7 items-center gap-1.5 rounded-[4px] text-start ps-1.5 pe-2 text-v2-text-text-muted transition-[background-color,color] hover:bg-v2-overlay-simple-overlay-hover hover:text-v2-text-text-base"
 
@@ -204,7 +179,6 @@ function NewSessionLocation(props: {
 }) {
   const language = useLanguage()
   const command = useCommand()
-  const [layout, setLayout] = createStore({ width: 0, font: "" })
 
   command.register("new-session-worktree", () => [
     {
@@ -266,8 +240,6 @@ function NewSessionLocation(props: {
 
     return checkout && (checkout.branch || language.t("session.location.noBranch"))
   }
-
-  const fitted = createMemo(() => fitPath(path() ?? "", layout.width, layout.font))
 
   return (
     <div class="relative flex min-h-9 min-w-0 items-center gap-3 ps-2 pe-1.5 text-[13px] font-[440] leading-[var(--line-height-compact)] tracking-[-0.04px]">
@@ -377,46 +349,12 @@ function NewSessionLocation(props: {
           </Show>
         </div>
       </div>
-      {/* An open tooltip can outlive this row; keep its path instead of a stale Show accessor. */}
+      {/* The directory stays readable to assistive tech; the row shows only the project and the branch. */}
       <Show when={path()} keyed>
         {(directory) => (
-          <div
-            class="flex min-w-0 flex-1 justify-end pe-1.5 @max-[560px]:hidden"
-            style={{ "min-width": `min(50%, ${Math.ceil(fitted().minimum) + 6}px)` }}
-          >
-            <Tooltip
-              placement="top"
-              value={directory}
-              disabled={fitted().text === directory && fitted().minimum <= layout.width}
-              class="flex min-w-0 flex-1"
-              contentClass="max-w-[calc(100vw-32px)] break-all"
-            >
-              <span
-                ref={(row) =>
-                  createResizeObserver(row, () =>
-                    setLayout({
-                      width: row.clientWidth,
-                      font: getComputedStyle(row).font,
-                    }),
-                  )
-                }
-                class="flex min-w-0 flex-1 items-center justify-end"
-                dir="ltr"
-              >
-                <span
-                  data-slot="new-session-location-path"
-                  class="min-w-0 cursor-text select-text overflow-hidden whitespace-nowrap text-v2-text-text-faint [direction:rtl] [text-align:end]"
-                  onCopy={(event) => {
-                    if (!event.clipboardData || window.getSelection()?.toString() !== fitted().text) return
-                    event.clipboardData.setData("text/plain", directory)
-                    event.preventDefault()
-                  }}
-                >
-                  <bdi dir="ltr">{fitted().text}</bdi>
-                </span>
-              </span>
-            </Tooltip>
-          </div>
+          <span data-slot="new-session-location-path" class="sr-only">
+            {directory}
+          </span>
         )}
       </Show>
     </div>

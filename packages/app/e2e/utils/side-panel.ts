@@ -15,6 +15,20 @@ export async function browseFiles(page: Page) {
   await page.keyboard.press("Control+Alt+P")
 }
 
+/** Opens the Context tab from the strip's + menu. */
+export async function openContextTab(panel: Locator) {
+  await panel.getByRole("button", { name: "Add tab", exact: true }).click()
+  await panel
+    .page()
+    .getByRole("menuitem", { name: /^Context/ })
+    .click()
+}
+
+/** Closes the strip's tab by its panel key, e.g. "context:main". */
+export async function closeSideTab(panel: Locator, key: string) {
+  await panel.locator(`div[data-value="${key}"]`).getByRole("button", { name: "Close tab", exact: true }).click()
+}
+
 /** Opens the Review tab from the launcher an empty side panel lists. */
 export async function openReviewLauncher(panel: Locator) {
   await panel.getByRole("button", { name: /^Review/ }).click()
@@ -29,16 +43,18 @@ export function storedStrips(page: Page) {
   })
 }
 
-/** Storage that restores the Review tab, selected, in each session's side strip, as the app writes it. */
-export function reviewTabs(directory: string, ...sessions: string[]) {
+/** Storage that restores one side tab, selected, in each session's side strip, as the app writes it. */
+export function sideTabs(directory: string, key: string, ...sessions: string[]) {
   return {
     "opencode.global.dat:layout": {
       sessionTabs: Object.fromEntries(
-        sessions.map((id) => [
-          `local\u0000${base64Encode(directory)}/${id}`,
-          { all: ["review:changes"], active: "review:changes" },
-        ]),
+        sessions.map((id) => [`local\u0000${base64Encode(directory)}/${id}`, { all: [key], active: key }]),
       ),
     },
   }
+}
+
+/** Storage that restores the Review tab, selected, in each session's side strip, as the app writes it. */
+export function reviewTabs(directory: string, ...sessions: string[]) {
+  return sideTabs(directory, "review:changes", ...sessions)
 }

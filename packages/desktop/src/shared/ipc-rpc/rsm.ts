@@ -37,6 +37,8 @@ export const rsmErrorCodes = [
   "invalid-tenant",
   "invalid-origin",
   "session-active",
+  "sap-unavailable",
+  "sap-invalid",
 ] as const
 
 export const RsmError = Schema.Struct({
@@ -198,6 +200,84 @@ export type RsmStatus = typeof RsmStatus.Type
 
 export const RsmGetStatus = Rpc.make("RsmGetStatus", { success: RsmStatus })
 
+const rsmSapServerIDs = ["abap", "pyrfc"] as const
+
+const rsmSapServerStates = ["stopped", "starting", "running", "failed", "external"] as const
+
+/** One local SAP MCP gateway the desktop supervises. `external` means its port is already served by another process. */
+export const RsmSapServer = Schema.Struct({
+  id: Schema.Literals(rsmSapServerIDs),
+  url: Schema.String,
+  status: Schema.Literals(rsmSapServerStates),
+  detail: Schema.optionalKey(Schema.String),
+})
+
+export type RsmSapServer = typeof RsmSapServer.Type
+
+/**
+ * The SAP connection and gateway settings every window may know. The SAP password is never part of this: `hasPassword`
+ * only reports whether the main process holds one.
+ */
+export const RsmSapSettings = Schema.Struct({
+  enabled: Schema.Boolean,
+  /** The local `rsmCode` checkout that holds `sap-connect`. */
+  root: Schema.String,
+  /** Whether `root` holds both gateway start scripts. */
+  configured: Schema.Boolean,
+  abapPort: Schema.Int,
+  pyrfcPort: Schema.Int,
+  host: Schema.String,
+  port: Schema.Int,
+  sysnr: Schema.String,
+  client: Schema.String,
+  user: Schema.String,
+  hasPassword: Schema.Boolean,
+  https: Schema.Boolean,
+  insecure: Schema.Boolean,
+  language: Schema.String,
+  /** Agent ids or names that receive the SAP MCP tools. */
+  agents: Schema.Array(Schema.String),
+})
+
+export type RsmSapSettings = typeof RsmSapSettings.Type
+
+export const RsmSapStatus = Schema.Struct({
+  settings: RsmSapSettings,
+  servers: Schema.Array(RsmSapServer),
+})
+
+export type RsmSapStatus = typeof RsmSapStatus.Type
+
+/** A partial update. An absent field is unchanged; `password: ""` clears the stored one. */
+export const RsmSapUpdate = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  root: Schema.optionalKey(Schema.String),
+  abapPort: Schema.optionalKey(Schema.Int),
+  pyrfcPort: Schema.optionalKey(Schema.Int),
+  host: Schema.optionalKey(Schema.String),
+  port: Schema.optionalKey(Schema.Int),
+  sysnr: Schema.optionalKey(Schema.String),
+  client: Schema.optionalKey(Schema.String),
+  user: Schema.optionalKey(Schema.String),
+  password: Schema.optionalKey(Schema.String),
+  https: Schema.optionalKey(Schema.Boolean),
+  insecure: Schema.optionalKey(Schema.Boolean),
+  language: Schema.optionalKey(Schema.String),
+  agents: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+
+export type RsmSapUpdate = typeof RsmSapUpdate.Type
+
+export const RsmGetSapStatus = Rpc.make("RsmGetSapStatus", { success: RsmSapStatus })
+
+export const RsmSetSapConfig = Rpc.make("RsmSetSapConfig", {
+  payload: RsmSapUpdate,
+  success: RsmSapStatus,
+  error: RsmError,
+})
+
+export const RsmRestartSap = Rpc.make("RsmRestartSap", { success: RsmSapStatus, error: RsmError })
+
 export const RsmWorkbenchAgent = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.String,
@@ -219,6 +299,63 @@ export const RsmWorkbench = Schema.Union([
 export type RsmWorkbench = typeof RsmWorkbench.Type
 
 export const RsmListWorkbench = Rpc.make("RsmListWorkbench", { success: RsmWorkbench })
+
+/** One tool the agent's server manifest declares. Only a `local` execution can run on this desktop. */
+export const RsmCatalogTool = Schema.Struct({
+  id: Schema.NonEmptyString,
+  required: Schema.Boolean,
+  execution: Schema.String,
+  compatibility: Schema.String,
+})
+
+export type RsmCatalogTool = typeof RsmCatalogTool.Type
+
+/** One skill the agent's server manifest declares, as the enterprise runtime installs it. */
+export const RsmCatalogSkill = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.String,
+  description: Schema.String,
+  required: Schema.Boolean,
+  platform: Schema.String,
+  dependencies: Schema.Array(Schema.String),
+  /** Dependencies the manifest itself reports as missing on this platform. */
+  missing: Schema.Array(Schema.String),
+  files: Schema.Int,
+})
+
+export type RsmCatalogSkill = typeof RsmCatalogSkill.Type
+
+/**
+ * What the server declares for one installed agent, plus the MCP servers this desktop connects for it.
+ *
+ * Reading the server again on every request is what keeps the list in sync: a skill or tool the server adds shows
+ * without reinstalling, and the saved manifest only stands in when the server could not be reached.
+ */
+export const RsmCatalogAgent = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.String,
+  tools: Schema.Array(RsmCatalogTool),
+  skills: Schema.Array(RsmCatalogSkill),
+  /** MCP server names the desktop binds, so their tools reach the agent without being in the server's catalog. */
+  mcp: Schema.Array(Schema.String),
+  /** Whether the manifest enumerates every tool. A false answer means the server declares the list incomplete. */
+  toolsEnumerated: Schema.Boolean,
+  /** Skills the server withheld from this desktop. */
+  withheld: Schema.Array(Schema.String),
+  /** Skills the server rejected while building the manifest. */
+  invalid: Schema.Array(Schema.Struct({ id: Schema.String, code: Schema.String })),
+})
+
+export type RsmCatalogAgent = typeof RsmCatalogAgent.Type
+
+export const RsmAgentCatalog = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("ready"), agents: Schema.Array(RsmCatalogAgent) }),
+  Schema.Struct({ status: Schema.Literals(["expired", "forbidden", "unavailable", "failed"]) }),
+])
+
+export type RsmAgentCatalog = typeof RsmAgentCatalog.Type
+
+export const RsmGetAgentCatalog = Rpc.make("RsmGetAgentCatalog", { success: RsmAgentCatalog })
 
 export const RsmAgentRequest = Schema.Struct({
   origin: Schema.String,
@@ -283,6 +420,7 @@ export const RsmLogout = Rpc.make("RsmLogout", { success: RsmStatus, error: RsmE
 export const RsmRpcs = RpcGroup.make(
   RsmGetStatus,
   RsmListWorkbench,
+  RsmGetAgentCatalog,
   RsmAgentAction,
   RsmGetAgentAvatar,
   RsmSetServer,
@@ -292,4 +430,7 @@ export const RsmRpcs = RpcGroup.make(
   RsmRevalidate,
   RsmRefreshModel,
   RsmLogout,
+  RsmGetSapStatus,
+  RsmSetSapConfig,
+  RsmRestartSap,
 )

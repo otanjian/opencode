@@ -8,6 +8,7 @@ import { createDesktopRuntime } from "./runtime"
 import { createAgentInstallations } from "./installations"
 import type { RsmAgentRequest, RsmStatus } from "../../shared/ipc-rpc/rsm"
 import { createRsmBroker, RsmBrokerError, type RsmBroker, type RsmBrokerOptions } from "./broker"
+import type { RuntimeManifest } from "./client"
 
 type TokenRequest = {
   readonly code: string
@@ -1179,5 +1180,105 @@ describe("enterprise account broker", () => {
     expect(callTo(agent, "/api/desktop/runtime/model-config")).toBeUndefined()
     expect(broker.status()).toMatchObject({ modelSync: false, model: { status: "idle" } })
     broker.dispose()
+  })
+
+  test("reads the skills and tools the server declares for each installed agent", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "rsm-catalog-"))
+    const database = openDatabase(path.join(dir, "drafts.sqlite"))
+    const scope = { origin: agent.origin, userId: "user-1", tenantId: "tenant-a" }
+
+    const manifest: RuntimeManifest = {
+      protocol_version: 1,
+      instance_id: "instance",
+      tenant_id: scope.tenantId,
+      agent_id: "one",
+      manifest_revision: "rev-1",
+      name: "SAP 助手",
+      description: "",
+      instructions: "",
+      model_preference: null,
+      tools: [{ tool_id: "sap-abap", required: true, execution: "local", compatibility: "supported" }],
+      skills: [
+        {
+          resource_id: "resource-1",
+          name: "abap-create",
+          description: "Create ABAP objects",
+          digest: "digest-1",
+          entrypoint: "SKILL.md",
+          required: true,
+          platform: "posix",
+          resources: [{ relative_path: "SKILL.md", size: 12, digest: "digest-2" }],
+          dependencies: ["xlsxwriter"],
+          missing_dependencies: [],
+        },
+      ],
+      requirements: { tools_enumerated: true, withheld_skills: ["secret"], invalid_skills: [] },
+      compatibility: { executable: true, reason: "", unsupported: [] },
+    }
+
+    const installations = createAgentInstallations(database.db)
+
+    expect(await brokerOver(agent, redirectTo(agent), undefined, { installations }).broker.agentCatalog()).toEqual({
+      status: "expired",
+    })
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      installations,
+      catalogMcp: () => ["sap-abap", "sap-pyrfc"],
+    })
+
+    broker.login()
+    await waitFor(() => broker.status().permission?.status === "verified" || undefined)
+    // Nothing installed is a real answer, not a failure.
+    expect(await broker.agentCatalog()).toEqual({ status: "ready", agents: [] })
+
+    installations.save(scope, manifest)
+    agent.runtime = (path) => {
+      if (path === "/api/desktop/runtime/bootstrap")
+        return json({ status: "success", data: { protocol_version: 1, instance_id: "instance" } })
+
+      return json({ status: "success", data: manifest })
+    }
+
+    expect(await broker.agentCatalog()).toEqual({
+      status: "ready",
+      agents: [
+        {
+          id: "one",
+          name: "SAP 助手",
+          tools: [{ id: "sap-abap", required: true, execution: "local", compatibility: "supported" }],
+          skills: [
+            {
+              id: "resource-1",
+              name: "abap-create",
+              description: "Create ABAP objects",
+              required: true,
+              platform: "posix",
+              dependencies: ["xlsxwriter"],
+              missing: [],
+              files: 1,
+            },
+          ],
+          mcp: ["sap-abap", "sap-pyrfc"],
+          toolsEnumerated: true,
+          withheld: ["secret"],
+          invalid: [],
+        },
+      ],
+    })
+
+    // A server that cannot answer leaves the saved manifest as the catalog, so the screen still shows what it has.
+    agent.runtime = () => json({ status: "error", code: "unavailable" }, 503)
+
+    const fallback = await broker.agentCatalog()
+
+    expect(fallback.status === "ready" && fallback.agents[0]?.skills.map((skill) => skill.name)).toEqual([
+      "abap-create",
+    ])
+
+    broker.logout()
+    broker.dispose()
+    database.close()
+    await rm(dir, { recursive: true, force: true })
   })
 })

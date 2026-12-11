@@ -199,12 +199,100 @@
     text-align: center;
   }
 
+  .agent-catalog-skills {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .agent-catalog-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    & + & {
+      margin-top: 24px;
+    }
+  }
+
+  .agent-catalog-heading {
+    margin: 0;
+    padding-inline: 12px;
+    color: var(--v2-text-text-muted);
+    font-size: 12px;
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-compact);
+  }
+
+  .agent-catalog-skill {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    color: var(--v2-text-text-base);
+
+    &:hover {
+      background: var(--v2-overlay-simple-overlay-hover);
+    }
+  }
+
+  .agent-catalog-skill-copy {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .agent-catalog-skill-name {
+    font-size: 13px;
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-compact);
+  }
+
+  .agent-catalog-skill-description {
+    color: var(--v2-text-text-muted);
+    font-size: 12px;
+    line-height: var(--line-height-compact);
+  }
+
+  .agent-catalog-subheading {
+    margin: 10px 0 2px;
+    padding-inline: 12px;
+    color: var(--v2-text-text-faint);
+    font-size: 11px;
+    font-weight: var(--font-weight-medium);
+    letter-spacing: 0.02em;
+    line-height: var(--line-height-compact);
+  }
+
+  .agent-catalog-skill-meta {
+    color: var(--v2-text-text-faint);
+    font-size: 12px;
+    line-height: var(--line-height-compact);
+  }
+
+  .agent-catalog-skill-warning {
+    color: var(--v2-state-fg-warning);
+    font-size: 12px;
+    line-height: var(--line-height-compact);
+  }
+
+  .agent-catalog-note {
+    padding-inline: 12px;
+    color: var(--v2-text-text-muted);
+    font-size: 12px;
+    line-height: var(--line-height-compact);
+  }
+
   @media (max-width: 600px) {
     .agent-catalog {
       padding: 16px;
     }
   }
-
   @media (prefers-reduced-motion: reduce) {
     .agent-card {
       transition: none;

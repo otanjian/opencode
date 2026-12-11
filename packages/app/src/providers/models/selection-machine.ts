@@ -225,7 +225,9 @@ export function editSelection(current: Selection | undefined, edit: SelectionEdi
 
   if (left && !edit.previous.choice) delete choices[left]
 
-  return { agent: edit.agent, choice: choices[edit.agent], choices }
+  // Agents share the configured model: switching to one without its own remembered model keeps the model in use
+  // instead of falling back to that agent's default and asking the user to configure it again.
+  return { agent: edit.agent, choice: choices[edit.agent] ?? edit.previous.choice, choices }
 }
 
 /** The local selection a Session shows, or `undefined` when its committed selection shows. */

@@ -27,6 +27,27 @@ function gatePlatform(initial: RsmStatus, next?: (status: RsmStatus) => RsmStatu
     return value
   }
 
+  const sapSnapshot = async () => ({
+    settings: {
+      enabled: false,
+      root: "",
+      configured: false,
+      abapPort: 8110,
+      pyrfcPort: 8200,
+      host: "",
+      port: 44300,
+      sysnr: "00",
+      client: "",
+      user: "",
+      hasPassword: false,
+      https: true,
+      insecure: false,
+      language: "EN",
+      agents: [],
+    },
+    servers: [],
+  })
+
   return {
     platform: "web",
     openExternal() {},
@@ -35,6 +56,7 @@ function gatePlatform(initial: RsmStatus, next?: (status: RsmStatus) => RsmStatu
     rsm: {
       agentAction: async () => ({ status: "runtime-missing" }),
       listWorkbench: async () => ({ status: "ready", agents: [], installed: [] }),
+      agentCatalog: async () => ({ status: "ready", agents: [] }),
       agentAvatar: async () => null,
       status: async () => status(),
       setServer: respond,
@@ -51,6 +73,10 @@ function gatePlatform(initial: RsmStatus, next?: (status: RsmStatus) => RsmStatu
           listeners.delete(listener)
         }
       },
+      sapStatus: sapSnapshot,
+      setSapConfig: sapSnapshot,
+      restartSap: sapSnapshot,
+      onSapChanged: () => () => undefined,
     },
   }
 }

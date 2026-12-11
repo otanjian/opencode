@@ -51,6 +51,11 @@ describe("enterprise mode", () => {
     expect(modelSyncEnabled({ OPENCODE_FLAGS: "rsm_desktop" }, "release")).toBe(false)
   })
 
+  test("syncs the managed model by default in an enterprise build", () => {
+    expect(modelSyncEnabled({}, "release", true)).toBe(true)
+    expect(modelSyncEnabled({ OPENCODE_FLAGS: "-rsm_model_sync" }, "release", true)).toBe(false)
+  })
+
   test("defaults to production and accepts a tenant test environment", () => {
     expect(resolveEnterpriseOrigin({})).toBe(rsmDefaultOrigin)
     expect(resolveEnterpriseOrigin({ OPENCODE_RSM_DESKTOP_ORIGIN: "" })).toBe(rsmDefaultOrigin)

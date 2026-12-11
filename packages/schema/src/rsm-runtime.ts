@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { RsmModel } from "./rsm-model.js"
+import { optional } from "./schema.js"
 
 // General-purpose tools use the desktop user's local permissions, independently of the enterprise tool catalog.
 export const RsmLocalTools = ["read", "write", "edit", "patch", "grep", "glob", "shell"] as const
@@ -19,6 +20,8 @@ export const RsmBinding = Schema.Struct({
   instructions: Schema.String,
   model: Schema.NullOr(Schema.String),
   tools: Schema.Record(Schema.String, Schema.String),
+  // Local MCP servers this agent may use. Their tools run on this host and are treated as local capabilities.
+  mcp: Schema.Array(Schema.String).pipe(optional),
   skills: Schema.Array(
     Schema.Struct({
       name: Schema.String,

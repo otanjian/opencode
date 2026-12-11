@@ -125,6 +125,10 @@ export const { use: useAutomationSource, provider: AutomationSourceProvider } = 
     return {
       enabled,
       entries,
+      // Retrying is the only way out of a failed list: the query stops polling until it succeeds.
+      retry: () => {
+        for (const query of queries) void query.refetch()
+      },
       loading: () => queries.some((query) => query.isPending),
       failed: () =>
         queries.some(

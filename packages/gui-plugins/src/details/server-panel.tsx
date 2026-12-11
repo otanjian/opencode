@@ -70,10 +70,11 @@ import {
   type ServiceLoadView,
 } from "./service-load-machine"
 
+// Skills lead: they are what a user reaches for casually, while MCP and plugin rows mostly change rarely.
 const services = [
+  { type: "skills", icon: "post-skill", label: "skills" },
   { type: "mcp", icon: "mcp", label: "mcp" },
   { type: "plugins", icon: "cube", label: "plugins" },
-  { type: "skills", icon: "post-skill", label: "skills" },
 ] as const satisfies readonly { type: Service; icon: string; label: string }[]
 
 type ServiceProps = {

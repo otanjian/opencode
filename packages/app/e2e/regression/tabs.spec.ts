@@ -14,7 +14,7 @@ import {
   session,
   sessionHref,
 } from "../utils/app"
-import { openFileLauncher, reviewTabs } from "../utils/side-panel"
+import { openFileLauncher, reviewTabs, sideTabs } from "../utils/side-panel"
 import { mockServers } from "../utils/mock-server"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { fileNode, mockWorkspace, openSession } from "../utils/workspace"
@@ -2263,14 +2263,17 @@ test("⌘W in a focused Context tab closes it, then the panel, and keeps the ses
   await page.setViewportSize({ width: 1440, height: 900 })
   const alpha = { id: "ses_side_context_alpha", title: "Side context alpha" }
   const beta = { id: "ses_side_context_beta", title: "Side context beta" }
-  await openSession(page, { name: "SideCloseContext", sessions: [alpha, beta] })
+  await openSession(page, {
+    name: "SideCloseContext",
+    sessions: [alpha, beta],
+    seed: { storage: sideTabs("C:/OpenCode/SideCloseContext", "context:main", alpha.id) },
+  })
 
   const panel = page.locator("#review-panel")
   const toggle = page.getByRole("button", { name: "Toggle review", exact: true })
   const context = panel.getByRole("tab", { name: "Context", exact: true })
   const alphaTab = page.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(alpha.id)}"])`)
 
-  await page.getByRole("button", { name: "Toggle session context" }).click()
   await expect(context).toHaveAttribute("aria-selected", "true")
   await panel.click({ position: { x: 100, y: 300 } })
   await page.keyboard.press("ControlOrMeta+w")

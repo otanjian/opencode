@@ -8,6 +8,7 @@ import { Brand } from "@opencode/util/brand"
 const PRODUCT_KEYS: ReadonlySet<string> = new Set([
   "voice.assistant",
   "dialog.provider.description",
+  "dialog.model.unpaid.freeModels.title",
   "provider.connect.chatgptWelcome.description",
   "provider.connect.chatgptUsageLimit.request",
   "provider.connect.apiKey.description",
@@ -53,4 +54,15 @@ export function brandProductValue(key: string, value: string) {
 export function brandProductCopy<T extends Record<string, string>>(messages: T): T {
   // SAFETY: Object.fromEntries keeps every key and replaces only string values, so the result has T's shape.
   return Object.fromEntries(Object.entries(messages).map(([key, value]) => [key, brandProductValue(key, value)])) as T
+}
+
+/**
+ * A plugin's catalog describes the app it belongs to rather than an upstream service, so every value is branded.
+ * Providers, plans and upstream products stay untouched because plugins never name them.
+ */
+export function brandPluginCopy<T extends Record<string, string>>(messages: T): T {
+  // SAFETY: Object.fromEntries keeps every key and replaces only string values, so the result has T's shape.
+  return Object.fromEntries(
+    Object.entries(messages).map(([key, value]) => [key, value.replace(/\bOpenCode\b/g, Brand.productToken)]),
+  ) as T
 }

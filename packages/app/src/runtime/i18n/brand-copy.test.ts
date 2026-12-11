@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Brand } from "@opencode/util/brand"
-import { brandProductValue } from "./brand-copy"
+import { brandPluginCopy, brandProductValue } from "./brand-copy"
 
 describe("brand copy", () => {
   test("replaces the product self-reference with a token the language runtime resolves", () => {
@@ -20,5 +20,17 @@ describe("brand copy", () => {
     ]) {
       expect(brandProductValue(key, value), key).toBe(value)
     }
+  })
+
+  test("brands a model dialog that describes the app's own free models", () => {
+    expect(brandProductValue("dialog.model.unpaid.freeModels.title", "Free models provided by OpenCode")).toBe(
+      `Free models provided by ${Brand.productToken}`,
+    )
+  })
+
+  test("brands a plugin catalog value that names the app", () => {
+    expect(brandPluginCopy({ "setup.mcp": "用 OpenCode 添加服务器" })).toEqual({
+      "setup.mcp": "用 {{product}} 添加服务器",
+    })
   })
 })

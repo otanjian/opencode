@@ -8,6 +8,7 @@ import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import "@/settings/settings.css"
 import "./account.css"
+import { SettingsSap } from "./sap"
 
 export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) => {
   const language = useLanguage()
@@ -177,6 +178,8 @@ export const SettingsAccount: Component<{ account: RsmAccountStore }> = (props) 
             <p class="settings-account-notice">{language.t("settings.account.unconfirmedLogout")}</p>
           </Show>
         </div>
+
+        <SettingsSap account={props.account} />
       </div>
     </>
   )

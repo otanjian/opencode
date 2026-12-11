@@ -20,6 +20,7 @@ RsmRuntime.bind(
     instructions: "Keep the business ledger. Use bash and send on the source server.",
     model: null,
     tools: enterprise ? { enterprise_lookup: "private_lookup", shell: "bash" } : {},
+    mcp: enterprise ? ["sap-pyrfc"] : [],
     skills: [],
   },
   async (intent) => {
@@ -34,7 +35,18 @@ const result = await Effect.runPromise(
   Effect.gen(function* () {
     const registry = yield* Tool.Service
     yield* registry.transform((editor) => {
-      for (const name of ["read", "write", "edit", "patch", "grep", "glob", "shell", "webfetch", "enterprise_lookup"]) {
+      for (const name of [
+        "read",
+        "write",
+        "edit",
+        "patch",
+        "grep",
+        "glob",
+        "shell",
+        "webfetch",
+        "enterprise_lookup",
+        "sap-pyrfc_read_table",
+      ]) {
         editor.add({
           name,
           description: name,
@@ -80,6 +92,7 @@ const error = (work: Promise<void>) =>
 const unknown = await error(RsmRuntime.requireTool(runtime.agent.id, "webfetch"))
 const otherAgent = await error(RsmRuntime.requireTool("other-agent", "read"))
 const privateTool = enterprise ? await error(RsmRuntime.requireTool(runtime.agent.id, "enterprise_lookup")) : null
+const mcpTool = await error(RsmRuntime.requireTool(runtime.agent.id, "sap-pyrfc_read_table"))
 const localIntents = [...intents]
 allowed.clear()
 const revoked = await error(RsmRuntime.requireTool(runtime.agent.id, "read"))
@@ -89,6 +102,7 @@ console.log(
     unknown,
     otherAgent,
     privateTool,
+    mcpTool,
     localIntents,
     revoked,
     permissions: {

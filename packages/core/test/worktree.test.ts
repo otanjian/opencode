@@ -308,7 +308,7 @@ describe.concurrent("Worktree", () => {
         projectID: initial.id,
         commands: {
           start:
-            "bun -e \"await Bun.write('setup.json', JSON.stringify([process.env.OPENCODE_WORKTREE_BASE, process.env.OPENCODE_WORKTREE_PATH, process.cwd()]))\"",
+            "bun -e \"await Bun.write('setup.json', JSON.stringify([process.env.RDAI_WORKTREE_BASE, process.env.RDAI_WORKTREE_PATH, process.env.OPENCODE_WORKTREE_BASE, process.env.OPENCODE_WORKTREE_PATH, process.cwd()]))\"",
         },
       })
 
@@ -328,6 +328,8 @@ describe.concurrent("Worktree", () => {
         yield* Effect.promise(() => $`git rev-parse HEAD`.cwd(clone).text()),
       )
       expect(yield* Effect.promise(() => Bun.file(path.join(created.directory, "setup.json")).json())).toEqual([
+        clone,
+        created.directory,
         clone,
         created.directory,
         created.directory,
