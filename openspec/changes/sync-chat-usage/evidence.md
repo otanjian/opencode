@@ -1,5 +1,7 @@
 # 实现与联调证据
 
+下方 2026-12-10 记录为当日历史状态；桌面强制同步策略和生产部署结果以文末 2026-12-11 记录为准。
+
 验收日期：2026-12-10（Asia/Shanghai）。本地分支 `rdai`；配套仓库 `ssh rdai2:D:\rdai\rsmagent`，分支 `codex/receive-desktop-sync`。代码保留为工作区修改，未提交、推送、归档或开启生产开关。无关的已有工作区改动未纳入本 change。
 
 ## 实现范围
@@ -51,3 +53,34 @@ Core 覆盖事务回滚、辅助累计、导入/fork、回退、删除、重连�
 按远程 `rongai-review` / `rongai-verify` 在当前会话审查实际差异，无子代理独立审查。修正了实例发现对 runtime 开关的耦合、服务端 feature_unavailable 的明确失败处理，以及首次启用时旧安装来源的发现遗漏。未增加消息队列、逐次消费账本、分片协议或公开读取 API。
 
 发行包默认关闭 `rsm_chat_sync`。发布时服务端先按既有流程备份 identity.db（含一致 WAL 状态）并启动新版执行迁移 61，然后开启 `desktop_chat_sync_enabled`；桌面以 `OPENCODE_FLAGS=rsm_chat_sync` 启动。回退关闭服务端开关和桌面 flag、重启受管运行时，保留同步表与已确认版本。停用期间未记录、且已删除的数据不承诺恢复。生产备份、部署、开关启停尚未执行，配套 change 的生产任务 4.3 保留未完成。
+
+## 2026-12-11 后续新版强制同步与生产部署
+
+用户明确本次要求针对后续发布的新桌面版本，不替换当前安装，不认领或迁移旧共享库。移除 `rsm_chat_sync` 及采集/上传启停判断；所有构建无条件创建上传器，已验证归属的受管运行时无条件采集。账号工作区在 bootstrap 验证后启动，与模型分发开关解耦；登录后的本地新会话不再使用公共库作为回退。
+
+实际联调发现同步状态轮询会反复重建 renderer 的服务器连接、清掉模型选择/菜单；现仅在登录可用状态或 runtime 列表变化时替换连接。强制同步状态也不再被企业设置显示 flag 隐藏。未增加第二套队列、同步协议或统计账本。
+
+另修正两个实际问题：宿主定时器比 retryAt 提前触发时，原调度器会忽略该次事件并丢失下一次轮询；现在保持定时调度，只有状态改变才广播。使用 Bun fake timers 和 Date.now 边界模拟，先 RED（待执行定时器由 2 变 1），后 GREEN，未增加真实等待。受管模型文档改用原生 `providers`，避免 legacy `provider` 解析丢弃 package/settings/capabilities；用实际 Core 配置解析器验证先 RED 后 GREEN，凭据仍不写入受管模型文档。
+
+最终本次自动检查：Desktop 5 文件 67 passed、303 断言（34.28s）；账号设置组件 6 passed（48s）；根目录 `bun run check` 40/40 任务成功；`bun run lint:changed HEAD` 12 个修改文件 0 问题。默认 origin/dev 基线仍有本分支既有的 373 条 GUI 诊断，未将其列为本次通过。
+
+- 账号工作区的模型开关关闭用例先 RED（未启动），实现后覆盖模型开关关闭及模型读取失败、退出停止，共 66 项桌面相关用例通过，298 断言。
+- 账号设置 fixture 使用 `enabled:false` 且存在 chatSync，先 RED（账号面板不可见），修正可见性后验证实际 Settings shell。
+- 服务端当前候选 `f0512fab32a3a772cfebd746cf37ff07f7f14c72` 已包含接收实现；配置 `desktop_chat_sync_enabled=true` 在部署前已存在，本次确认并保留。
+- 生产一致性备份：`D:\rdai\backups\chat-sync-20261211-213753`，含 config.json、通过 SQLite backup API 生成的 identity.db 和候选元数据；`PRAGMA quick_check=ok`，部署前 desktop_session 为 0 行。
+- 按既有 stop-all/start-all 的 backend 范围重启。`C:\rdai` 是 `D:\rdai` 的 Junction，确认操作同一仓库；未重启 nginx 或其他项目。启动期间短暂 worker_group_unavailable，worker 就绪后 `/chat` 和 `/help/` 为 200，无凭据同步请求为 401（非关闭时的 503）。外网实际账号使用的同步地址也验证为 401。
+- 当前生产候选重新运行服务端 sync/store 测试：11 passed（28.15s），包括关闭接收开关、只开同步、迁移/重开/备份恢复等独立测试。生产回退预案：将 desktop_chat_sync_enabled 设为 false 并仅重启 backend，保留表和已确认版本；没有为了演练再次关闭生产接收。
+
+隔离发行候选采用 prod 通道、版本 `0.0.1-sync.20261211`；运行目录 `/tmp/rsmdesktop-sync-release-20261211`，独立配置、数据库、服务端口。刻意携带 `OPENCODE_FLAGS=rsm_model_sync,-rsm_chat_sync`，验证旧关闭参数不再生效。当前已安装应用及两个旧来源会话保持原样。
+
+最终包通过原生桌面 UI 和浏览器 PKCE 登录实际业务服务器，在账号工作区创建新会话 `ses_d9a8f3a69ffeXahEIXVk00RoT7`，实际 DeepSeek 模型先后回复 `FINAL_SYNC_OK`、`FINAL_SYNC_OK_2`。未用直接写库或合成模型 usage 替代实际调用。首轮自动确认版本 17，累计 input=496、output=12、reasoning=176、cache.read=4992；追加消息后自动确认版本 28，累计 input=681、output=21、reasoning=176、cache.read=9856、cache.write=0、cost=0（原样采用本地记录，不推算实际账单）。未点击同步重试。
+
+在 SQLite backup 副本上用发行包私有 reader 重建快照；生产源只读。以规范化消息 JSON 的 SHA-256、原生产 revision/acked_revision 和全部五类累计/cost 为期望，远程脚本只读 `identity.db.desktop_session`，限定本次账号/租户/source。结果 `verified_rows=4`、`messages_and_all_totals_match=true`、`pending=0`：包括最终成功会话及调试期间仅在隔离候选新建的 3 个会话；没有上传当前安装的旧共享聊天。最终会话始终为同一行、4 条消息，正文 SHA-256 为 `e9155aab3de45091352de3b3a2f55ddf9946517cfdf63c32a75c861a6af66e85`。详见 [production-verification.json](production-verification.json)。
+
+候选启动后还自动补传了修复前隔离测试目录中的待传记录。两次最终新消息均在正常后台轮询中确认；定时器提前触发的持续轮询边界由上述 RED/GREEN 测试覆盖。
+
+本机已有有效 DeepSeek 连接仅在隔离目录临时配置用于验证；旧格式验证配置曾导致鉴权/适配失败，免费模型还因产品版本要求拒绝，均未计为成功。最终采用原生 providers 格式和仓库自带适配器完成真实调用。验收后退出测试账号、停止独立客户端和独立后台服务，清除临时凭据副本；当前用户原有客户端仍在运行。
+
+最终本地 macOS arm64 候选：`dist/desktop/rdai-desktop-mac-arm64.app.tar`，792148992 bytes，SHA-256 `bf13f5b6313ee795f1bed27838d0fe34562f400c048f714c7cea6cb98a5fe281`。CLI、桌面 build、pack 均退出 0。未签名、未公开发布、未替换当前安装；代码保留工作区，未提交/推送/归档。Windows 安装包不在本次本机候选验证范围。
+
+收尾复查实际业务 origin：`/chat` 200、`/help/` 200、无凭据同步 POST 401；隔离客户端与后台已停止，原客户端及后台仍在运行。两个 change strict 均通过；rdai2 没有可直接执行的 OpenSpec CLI，因此复制远端当前 change 到临时镜像，用本机 CLI 校验，退出 0。按 rongai-review/rongai-verify 在当前会话核对差异和上述证据，没有使用独立子代理。
