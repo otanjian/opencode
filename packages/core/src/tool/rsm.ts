@@ -1,0 +1,83 @@
+export * as RsmTool from "./rsm.js"
+
+import { ToolFailure } from "@opencode/ai/effect"
+import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { Context, Effect, type JsonSchema, Layer } from "effect"
+import { McpClient } from "../mcp/client.js"
+import { Permission } from "../permission.js"
+import { RsmRuntime } from "../rsm-runtime.js"
+import { Tool } from "../tool.js"
+import { ToolOutput } from "../tool-output.js"
+import { McpTool } from "./mcp.js"
+
+export class Service extends Context.Service<Service, {}>()("@opencode/RsmTool") {}
+
+export const layer = Layer.effect(
+  Service,
+  Effect.gen(function* () {
+    const tools = yield* Tool.Service
+    const permission = yield* Permission.Service
+    const output = yield* ToolOutput.Service
+    const bound = RsmRuntime.current()
+    if (!bound?.call) return {}
+    const call = bound.call
+    yield* tools.transform((editor) => {
+      for (const tool of bound.binding.server_tools ?? []) {
+        editor.add({
+          name: tool.name,
+          description: tool.description,
+          input: tool.input_schema as JsonSchema.JsonSchema,
+          output: (tool.output_schema ?? {}) as JsonSchema.JsonSchema,
+          options: { codemode: false },
+          execute: (input, context) =>
+            Effect.gen(function* () {
+              yield* permission.assert({
+                action: tool.name,
+                resources: ["*"],
+                save: ["*"],
+                metadata: { input },
+                ...Permission.invocation(context),
+              })
+              const reply = yield* Effect.tryPromise({
+                try: () =>
+                  call({
+                    tool_id: tool.tool_id,
+                    arguments: (input ?? {}) as Record<string, unknown>,
+                    call_id: context.id,
+                  }),
+                catch: () =>
+                  new ToolFailure({
+                    message: "Server tool disconnected; result unknown. Do not replay automatically.",
+                  }),
+              })
+              if (!reply.ok) return yield* new ToolFailure({ message: reply.message })
+              const result = McpClient.toCallToolResult(reply.result)
+              if (result.isError)
+                return yield* new ToolFailure({
+                  message:
+                    result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n") ||
+                    "Server MCP tool returned an error",
+                })
+              const content = yield* Effect.forEach(result.content, (part) => McpTool.toContent(part, output))
+              return {
+                output:
+                  result.structured ?? content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
+                content,
+              }
+            }).pipe(
+              Effect.mapError((error) =>
+                error instanceof ToolFailure ? error : new ToolFailure({ message: error.message, error }),
+              ),
+            ),
+        })
+      }
+    })
+    return {}
+  }),
+)
+
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Tool.node, Permission.node, ToolOutput.node],
+})

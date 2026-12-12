@@ -1165,7 +1165,11 @@ function negotiation(protocol: ConfigMCP.Protocol, timeoutMs: number): VersionNe
   return { mode: { pin: protocol } }
 }
 
-function toCallToolResult(result: SdkCallToolResult): CallToolResult {
+export function toCallToolResult(result: {
+  content: ReadonlyArray<SdkCallToolResult["content"][number]>
+  isError?: boolean
+  structuredContent?: unknown
+}): CallToolResult {
   return {
     isError: result.isError === true,
     structured: result.structuredContent,

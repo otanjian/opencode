@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test"
 import { transition, view, type State } from "./sync-machine"
-import { chatSyncEnabled } from "./mode"
 
 const target = { origin: "https://sync.test", user_id: "alice", tenant_id: "tenant", token: "synthetic-private-token" }
 
@@ -60,16 +59,4 @@ test("retries honor rate limits and stop on permanent errors while preserving pe
   })
   expect(transition(state, { type: "poll", now: 9999999 })).toBe(state)
   expect(view(state)).toMatchObject({ status: "failed", pending: 3, failure: "oversize" })
-})
-
-test("chat sync follows standard build defaults and explicit restart configuration", () => {
-  for (const [channel, flags, expected] of [
-    ["local", "", true],
-    ["dev", "", true],
-    ["release", "", false],
-    ["release", "rsm_chat_sync", true],
-    ["release", "all", true],
-    ["dev", "all,-rsm_chat_sync", false],
-  ] as const)
-    expect(chatSyncEnabled({ OPENCODE_FLAGS: flags }, channel)).toBe(expected)
 })

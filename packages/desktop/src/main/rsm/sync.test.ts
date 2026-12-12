@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, jest, spyOn, test } from "bun:test"
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
@@ -12,6 +12,61 @@ import { createSyncSources } from "./sync-sources"
 import { openDatabase } from "../storage/database"
 import { createAgentInstallations } from "./installations"
 import { createDesktopRuntime } from "./runtime"
+
+test("an early timer keeps polling without requiring a manual retry", async () => {
+  jest.useFakeTimers()
+  const now = spyOn(Date, "now").mockReturnValue(1000)
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+  let polls = 0
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ status: "success", data: { protocol_version: 1, instance_id: "inst_test" } }),
+  })
+
+  const sync = createChatSync({
+    command: async () => [],
+    sources: async () => {
+      polls++
+
+      return []
+    },
+    changed: () => {
+      if (sync.status().status !== "waiting") return
+
+      if (polls === 1) first.resolve()
+
+      if (polls === 2) second.resolve()
+    },
+    expired: () => {
+      throw new Error("unexpected expiry")
+    },
+  })
+
+  try {
+    sync.connect({ origin: server.url.origin, user_id: "alice", tenant_id: "tenant", token: "synthetic-token" })
+    jest.advanceTimersToNextTimer()
+    await first.promise
+    const timers = jest.getTimerCount()
+    // A host timer can fire before the wall clock reaches the planned deadline.
+    now.mockReturnValue(5999)
+    jest.advanceTimersToNextTimer()
+    expect(polls).toBe(1)
+    expect(jest.getTimerCount()).toBe(timers)
+    now.mockReturnValue(6000)
+    jest.advanceTimersToNextTimer()
+    await second.promise
+    expect(polls).toBe(2)
+    expect(sync.status()).toMatchObject({ status: "waiting", pending: 0 })
+  } finally {
+    sync.stop()
+    server.stop(true)
+    now.mockRestore()
+    jest.useRealTimers()
+  }
+})
 
 test("real persisted sources survive failed receipts, restart and identity rejection before exact acknowledgement", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "rsm-sync-test-"))
@@ -109,7 +164,7 @@ test("real persisted sources survive failed receipts, restart and identity rejec
       },
       credential: () => {},
       changed: () => {},
-      sync: { enabled: true, sources, installations },
+      sync: { sources, installations },
     })
 
     expect(new Set(await runtime.syncSources(identity))).toEqual(new Set([file, installed]))

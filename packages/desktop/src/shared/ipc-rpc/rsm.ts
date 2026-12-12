@@ -7,7 +7,7 @@ import { RsmSync } from "@opencode/schema/rsm-sync"
 export const rsmClientID = "rsmdesktop"
 
 /** The default enterprise origin. A build may point at another one through OPENCODE_RSM_DESKTOP_ORIGIN. */
-export const rsmDefaultOrigin = "https://rd.rsmxm.com.cn"
+export const rsmDefaultOrigin = "http://183.251.94.94:9900"
 
 // Reasons a login, a verification or a tenant read did not succeed. The renderer owns the copy for each one.
 export const rsmFailureCodes = [

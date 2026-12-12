@@ -97,7 +97,7 @@ export function createRsmAccount() {
   return {
     status,
     available: () => rsm !== undefined,
-    visible: () => rsm !== undefined && status()?.enabled === true,
+    visible: () => rsm !== undefined && (status()?.enabled === true || status()?.chatSync !== undefined),
     signIn: () => rsm && perform(() => rsm.login()),
     cancel: () => rsm && perform(() => rsm.cancelLogin()),
     selectTenant: (tenantId: string) => rsm && perform(() => rsm.selectTenant(tenantId)),

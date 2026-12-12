@@ -1,4 +1,4 @@
-import type { RsmIntent } from "@opencode/schema/rsm-runtime"
+import type { RsmIntent, RsmToolCall, RsmToolReply } from "@opencode/schema/rsm-runtime"
 import type { RsmModel } from "@opencode/schema/rsm-model"
 import type { createChatSync } from "./sync"
 import { randomBytes, timingSafeEqual } from "node:crypto"
@@ -25,6 +25,7 @@ import {
   readWorkbench,
   readRuntimeInstance,
   authorizeAgentLaunch,
+  callServerTool,
   readAgentManifest,
   type RuntimeManifest,
   readSkillPackage,
@@ -50,6 +51,7 @@ export type RsmBrokerOptions = {
     signal: AbortSignal,
     authorize: (intent: RsmIntent) => Promise<boolean>,
     getPackage: (skill: RuntimeManifest["skills"][number]) => Promise<SkillPackage>,
+    callTool: (call: RsmToolCall) => Promise<RsmToolReply>,
   ) => Promise<RsmAgentResult>
   readonly endpoints?: () => NonNullable<RsmStatus["runtimes"]>
   readonly installations?: ReturnType<typeof createAgentInstallations>
@@ -165,6 +167,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     ) {
       agentScope.abort()
       options.chatSync?.stop()
+      options.account?.stop()
       agentScope = new AbortController()
       access = AgentAccess.transition(access, { type: "reset" })
     } else if (
@@ -174,6 +177,8 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     ) {
       access = AgentAccess.transition(access, { type: "reset" })
       options.chatSync?.stop()
+
+      if (next.state.permission.status !== "verified") options.account?.stop()
     }
 
     state = next.state
@@ -455,19 +460,10 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
   function applyModel(config: RsmModel.Managed) {
     options.modelConfig?.(config)
-    void options.account
-      ?.start({
-        origin,
-        instanceId: config.instance_id,
-        userId: config.user_id,
-        tenantId: config.tenant_id,
-      })
-      .catch(() => false)
   }
 
   function clearModel() {
     options.modelConfig?.(null)
-    options.account?.stop()
   }
 
   async function revoke(attempt: number, token: string) {
@@ -480,9 +476,16 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     const scope = { origin, userId: state.account.userId, tenantId }
     const installed = options.installations?.list(scope) ?? {}
 
-    const instance = options.runtime
-      ? await readRuntimeInstance(origin, token, signal)
-      : ({ status: "runtime-missing" } as const)
+    const instance =
+      options.runtime || options.account
+        ? await readRuntimeInstance(origin, token, signal)
+        : ({ status: "runtime-missing" } as const)
+
+    if (signal.aborted || state.status !== "signed-in" || state.token !== token || state.tenantId !== tenantId) return
+
+    // Chat ownership does not depend on distributing a managed model or its key.
+    if (instance.status === "ready" && state.permission.status === "verified")
+      void options.account?.start({ ...scope, instanceId: instance.instanceId }).catch(() => false)
 
     const grants = new Map(
       await Promise.all(
@@ -575,6 +578,12 @@ export function createRsmBroker(options: RsmBrokerOptions) {
           !(await authorizeAgentLaunch(input, session.token, resource.manifest, signal, intent)) &&
           !signal.aborted,
         (skill) => readSkillPackage(input, session.token, resource.manifest, skill, signal),
+        async (call) => {
+          if (signal.aborted) return { ok: false, message: "Enterprise session is no longer active." }
+          const reply = await callServerTool(input, session.token, resource.manifest, call, signal)
+
+          return signal.aborted ? { ok: false, message: "Enterprise session changed; result discarded." } : reply
+        },
       )
 
     if (signal.aborted) return { status: "forbidden" }
@@ -585,14 +594,13 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       if (signal.aborted) return { status: "forbidden" }
 
       if (saved.status !== "ready") return saved
-      options.installations.save(input, resource.manifest)
 
       if (input.action === "install") {
         const refusal = await authorizeAgentLaunch(input, session.token, resource.manifest, signal)
 
         if (signal.aborted) return { status: "forbidden" }
 
-        if (refusal?.status === "expired") return refusal
+        if (refusal?.status === "expired" || refusal?.status === "changed") return refusal
         access = AgentAccess.transition(access, {
           type: "installed",
           attempt: permissions.attempt,
@@ -601,6 +609,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
         })
       }
 
+      options.installations.save(input, resource.manifest)
       publish()
 
       if (input.action === "install") return saved
@@ -631,6 +640,13 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       const session = state
 
       const result = runAgentAction(input)
+        .then((result) => {
+          // MCP discovery can change the manifest while its packages download. Refresh this read-only install once.
+          if (input.action === "install" && result.status === "changed" && state === session)
+            return runAgentAction(input)
+
+          return result
+        })
         .then((result) => {
           if (result.status === "expired" && state === session && session.status === "signed-in") {
             dispatch({ type: "account.failed", attempt: session.attempt, failure: { code: "session-expired" } })
@@ -811,6 +827,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
     dispose() {
       options.chatSync?.stop()
+      options.account?.stop()
       agentScope.abort()
       abortRequest()
       abortModel()

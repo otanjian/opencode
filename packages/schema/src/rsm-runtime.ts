@@ -12,6 +12,48 @@ export const RsmIntent = Schema.Union([
 ])
 export type RsmIntent = typeof RsmIntent.Type
 
+export const RsmServerTool = Schema.Struct({
+  tool_id: Schema.NonEmptyString,
+  name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/)),
+  description: Schema.String,
+  input_schema: Schema.Record(Schema.String, Schema.Unknown),
+  output_schema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+})
+export type RsmServerTool = typeof RsmServerTool.Type
+
+export const RsmToolResult = Schema.Struct({
+  content: Schema.Array(
+    Schema.Union([
+      Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+      Schema.Struct({ type: Schema.Literals(["image", "audio"]), data: Schema.String, mimeType: Schema.String }),
+      Schema.Struct({ type: Schema.Literal("resource_link"), uri: Schema.String, name: Schema.String }),
+      Schema.Struct({
+        type: Schema.Literal("resource"),
+        resource: Schema.Union([
+          Schema.Struct({ uri: Schema.String, text: Schema.String, mimeType: Schema.optionalKey(Schema.String) }),
+          Schema.Struct({ uri: Schema.String, blob: Schema.String, mimeType: Schema.optionalKey(Schema.String) }),
+        ]),
+      }),
+    ]),
+  ),
+  structuredContent: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  isError: Schema.Boolean,
+})
+export type RsmToolResult = typeof RsmToolResult.Type
+
+export const RsmToolCall = Schema.Struct({
+  tool_id: Schema.NonEmptyString,
+  arguments: Schema.Record(Schema.String, Schema.Unknown),
+  call_id: Schema.NonEmptyString,
+})
+export type RsmToolCall = typeof RsmToolCall.Type
+
+export const RsmToolReply = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), result: RsmToolResult }),
+  Schema.Struct({ ok: Schema.Literal(false), message: Schema.String }),
+])
+export type RsmToolReply = typeof RsmToolReply.Type
+
 // These messages travel only on the inherited desktop/CLI process channel.
 export const RsmBinding = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -22,6 +64,7 @@ export const RsmBinding = Schema.Struct({
   tools: Schema.Record(Schema.String, Schema.String),
   // Local MCP servers this agent may use. Their tools run on this host and are treated as local capabilities.
   mcp: Schema.Array(Schema.String).pipe(optional),
+  server_tools: Schema.optionalKey(Schema.Array(RsmServerTool)),
   skills: Schema.Array(
     Schema.Struct({
       name: Schema.String,
@@ -41,6 +84,7 @@ export const RsmParentMessage = Schema.Union([
   // `null` releases the managed credential without ending the service; a running request keeps the snapshot it took.
   Schema.Struct({ type: Schema.Literal("model-config"), config: Schema.NullOr(RsmModel.Managed) }),
   Schema.Struct({ type: Schema.Literal("decision"), id: Schema.String, allowed: Schema.Boolean }),
+  Schema.Struct({ type: Schema.Literal("tool-result"), id: Schema.String, reply: RsmToolReply }),
 ])
 export const RsmChildMessage = Schema.Union([
   Schema.Struct({ type: Schema.Literal("channel-ready") }),
@@ -48,4 +92,5 @@ export const RsmChildMessage = Schema.Union([
   Schema.Struct({ type: Schema.Literal("bound") }),
   Schema.Struct({ type: Schema.Literal("model-config-applied") }),
   Schema.Struct({ type: Schema.Literal("authorize"), id: Schema.String, intent: RsmIntent }),
+  Schema.Struct({ type: Schema.Literal("tool-call"), call: RsmToolCall }),
 ])

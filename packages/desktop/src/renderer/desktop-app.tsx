@@ -114,23 +114,28 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
       }),
     }
 
-    const [enterprise, setEnterprise] = createSignal<ServerConnection.Plugin[]>([])
+    // Upload progress changes every poll; only identity availability and runtime changes replace connections.
+    const [account, update] = createSignal<Awaited<ReturnType<ElectronAPI["rsm"]["status"]>> | undefined>(undefined, {
+      equals: (before, after) =>
+        before?.phase === after?.phase && JSON.stringify(before?.runtimes) === JSON.stringify(after?.runtimes),
+    })
 
-    const update = (status: Awaited<ReturnType<ElectronAPI["rsm"]["status"]>>) =>
-      setEnterprise(
-        status.phase === "signed-in"
-          ? (status.runtimes ?? []).map((r) => ({
-              type: "plugin",
-              plugin: "rsm",
-              key: r.key,
-              displayName: r.name,
-              account: r.key === "rsm-account",
-              managed: false,
-              authenticate: () => false,
-              status: { type: "ready", http: { url: r.url } },
-            }))
-          : [],
-      )
+    const enterprise = createMemo((): ServerConnection.Plugin[] => {
+      const status = account()
+
+      return status?.phase === "signed-in"
+        ? (status.runtimes ?? []).map((r) => ({
+            type: "plugin",
+            plugin: "rsm",
+            key: r.key,
+            displayName: r.name,
+            account: r.key === "rsm-account",
+            managed: false,
+            authenticate: () => false,
+            status: { type: "ready", http: { url: r.url } },
+          }))
+        : []
+    })
 
     let received = false
     onCleanup(
@@ -147,7 +152,8 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
       .catch(() => {})
 
     const servers = createMemo((): ServerConnection.Any[] => [
-      ...(activeSidecar() ? [sidecarServer] : []),
+      // Signed-in local chats belong to the account workspace, including while it is starting.
+      ...(account()?.phase !== "signed-in" && activeSidecar() ? [sidecarServer] : []),
       ...pluginServers.list(),
       ...enterprise(),
     ])

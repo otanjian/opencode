@@ -1,5 +1,11 @@
 import { OpenCode } from "@opencode/client"
-import { RsmChildMessage, RsmLocalTools, type RsmBinding, type RsmIntent } from "@opencode/schema/rsm-runtime"
+import {
+  RsmChildMessage,
+  RsmLocalTools,
+  RsmServerTool,
+  type RsmBinding,
+  type RsmIntent,
+} from "@opencode/schema/rsm-runtime"
 import { RsmModel } from "@opencode/schema/rsm-model"
 import { Option, Schema } from "effect"
 import { spawn, type ChildProcess } from "node:child_process"
@@ -11,7 +17,7 @@ import path from "node:path"
 import { createInterface } from "node:readline"
 import type { RsmAgentResult } from "../../shared/ipc-rpc/rsm"
 import type { RsmBrokerOptions } from "./broker"
-import type { RuntimeManifest } from "./client"
+import { RuntimePackageError, type RuntimeManifest } from "./client"
 import { installSkill } from "./packages"
 
 const localTools = new Map<string, string>([
@@ -48,7 +54,7 @@ export function managedDocument(
     $schema: "https://opencode.ai/config.json",
     ...mcpSection(mcp),
     model: `${RsmModel.providerID}/${config.model.id}`,
-    provider: {
+    providers: {
       [RsmModel.providerID]: {
         name: config.provider.name,
         package: RsmModel.packages[config.provider.protocol],
@@ -78,8 +84,7 @@ const clearedDocument = (mcp?: McpServers) => ({
 
 type McpServers = Readonly<Record<string, { readonly type: "remote"; readonly url: string; readonly codemode: false }>>
 
-const mcpSection = (mcp?: McpServers) =>
-  mcp && Object.keys(mcp).length > 0 ? { mcp: { servers: { ...mcp } } } : {}
+const mcpSection = (mcp?: McpServers) => (mcp && Object.keys(mcp).length > 0 ? { mcp: { servers: { ...mcp } } } : {})
 
 export function createDesktopRuntime(options: {
   root: string
@@ -91,7 +96,6 @@ export function createDesktopRuntime(options: {
   /** Local MCP servers an agent may use, keyed by the names its binding also lists. */
   mcp?: (manifest: RuntimeManifest) => McpServers | undefined
   sync?: {
-    enabled: boolean
     sources: ReturnType<typeof createSyncSources>
     installations: NonNullable<RsmBrokerOptions["installations"]>
   }
@@ -155,6 +159,7 @@ export function createDesktopRuntime(options: {
     signal,
     authorize,
     getPackage,
+    callTool,
   ) => {
     const scope = keyOf([request.origin, manifest.instance_id, request.tenantId, request.userId])
     const id = "rsm-" + keyOf([scope, request.id])
@@ -172,6 +177,7 @@ export function createDesktopRuntime(options: {
     if (request.action === "launch" && active) active.stop()
 
     const tools: Record<string, string> = {}
+    const serverTools: RsmServerTool[] = []
 
     if (
       manifest.requirements.invalid_skills.length ||
@@ -188,6 +194,23 @@ export function createDesktopRuntime(options: {
         return { status: "incompatible" }
 
       for (const tool of manifest.tools) {
+        if (tool.execution === "server") {
+          const definition = Schema.decodeUnknownOption(RsmServerTool)(tool)
+
+          if (tool.compatibility === "supported" && Option.isSome(definition)) {
+            if (
+              localTools.has(definition.value.name) ||
+              serverTools.some((item) => item.name === definition.value.name)
+            )
+              return { status: "incompatible" }
+            serverTools.push(definition.value)
+            continue
+          }
+
+          if (tool.required) return { status: "incompatible" }
+          continue
+        }
+
         const name = localTools.get(tool.tool_id.toLowerCase())
 
         if (!name || tool.execution !== "local" || tool.compatibility !== "supported") {
@@ -212,15 +235,16 @@ export function createDesktopRuntime(options: {
     const config = path.join(root, "config")
     const skills: RsmBinding["skills"][number][] = []
 
-    for (const skill of manifest.skills) {
-      const installed = await installSkill(path.join(root, "packages"), skill, () => getPackage(skill)).catch(
-        () => undefined,
-      )
-
+    try {
+      for (const skill of manifest.skills) {
+        const installed = await installSkill(path.join(root, "packages"), skill, () => getPackage(skill))
+        signal.throwIfAborted()
+        skills.push(installed)
+      }
+    } catch (error) {
       signal.throwIfAborted()
 
-      if (!installed) return { status: "incompatible" }
-      skills.push(installed)
+      return { status: error instanceof RuntimePackageError ? error.status : "incompatible" }
     }
 
     if (request.action === "install") return { status: "ready", localId: id, server }
@@ -267,6 +291,7 @@ export function createDesktopRuntime(options: {
         model: model?.includes("/") ? model : null,
         tools,
         mcp: mcp ? Object.keys(mcp) : [],
+        server_tools: serverTools,
         skills,
       }
 
@@ -288,7 +313,7 @@ export function createDesktopRuntime(options: {
             OPENCODE_SERVER_PASSWORD: password,
             OPENCODE_DB: path.join(root, "sessions.db"),
             OPENCODE_RSM_BRIDGE: "1",
-            OPENCODE_RSM_SYNC_IDENTITY: options.sync?.enabled ? JSON.stringify(owner) : undefined,
+            OPENCODE_RSM_SYNC_IDENTITY: JSON.stringify(owner),
             OPENCODE_CONFIG_PROJECT_DISABLE: "1",
             OPENCODE_DISABLE_CLAUDE_CODE: "1",
             OPENCODE_CONFIG_DIR: config,
@@ -345,6 +370,22 @@ export function createDesktopRuntime(options: {
         if (message.type === "bound") return accepted.resolve()
 
         if (message.type === "model-config-applied") return
+
+        if (message.type === "tool-call") {
+          void (async () => {
+            if (abort.aborted) return
+
+            const reply = await callTool(message.call).catch(() => ({
+              ok: false as const,
+              message: "Server tool disconnected; result unknown. Do not replay automatically.",
+            }))
+
+            if (!abort.aborted && child.connected)
+              child.send({ type: "tool-result", id: message.call.call_id, reply }, () => {})
+          })()
+
+          return
+        }
 
         const check = async (intent: RsmIntent) => {
           const allowed = !abort.aborted && (await authorize(intent).catch(() => false))
@@ -505,14 +546,12 @@ export function createDesktopRuntime(options: {
           OPENCODE_SERVER_PASSWORD: password,
           OPENCODE_DB: path.join(root, "sessions.db"),
           OPENCODE_RSM_BRIDGE: "1",
-          OPENCODE_RSM_SYNC_IDENTITY: options.sync?.enabled
-            ? JSON.stringify({
-                origin: input.origin,
-                instance_id: input.instanceId,
-                user_id: input.userId,
-                tenant_id: input.tenantId,
-              })
-            : undefined,
+          OPENCODE_RSM_SYNC_IDENTITY: JSON.stringify({
+            origin: input.origin,
+            instance_id: input.instanceId,
+            user_id: input.userId,
+            tenant_id: input.tenantId,
+          }),
           OPENCODE_RSM_BRIDGE_MODE: "account",
           OPENCODE_CONFIG_PROJECT_DISABLE: "1",
           OPENCODE_DISABLE_CLAUDE_CODE: "1",

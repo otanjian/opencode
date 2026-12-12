@@ -1,4 +1,4 @@
-import { RsmIntent } from "@opencode/schema/rsm-runtime"
+import { RsmIntent, RsmToolResult, type RsmToolCall, type RsmToolReply } from "@opencode/schema/rsm-runtime"
 import { RsmModel } from "@opencode/schema/rsm-model"
 import { RsmSync } from "@opencode/schema/rsm-sync"
 import { createHash, randomBytes } from "node:crypto"
@@ -134,6 +134,10 @@ export const RuntimeManifest = Schema.Struct({
       required: Schema.Boolean,
       execution: Schema.String,
       compatibility: Schema.String,
+      name: Schema.optionalKey(Schema.String),
+      description: Schema.optionalKey(Schema.String),
+      input_schema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+      output_schema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     }),
   ),
   skills: Schema.Array(
@@ -166,6 +170,72 @@ export const RuntimeManifest = Schema.Struct({
 
 export type RuntimeManifest = typeof RuntimeManifest.Type
 
+const decodeToolResult = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    data: Schema.Struct({
+      agent_id: Schema.String,
+      manifest_revision: Schema.String,
+      tool_id: Schema.String,
+      call_id: Schema.String,
+      result: RsmToolResult,
+    }),
+  }),
+)
+
+export async function callServerTool(
+  input: RsmAgentRequest,
+  token: string,
+  manifest: RuntimeManifest,
+  call: RsmToolCall,
+  signal: AbortSignal,
+): Promise<RsmToolReply> {
+  const reply = await requestOrFailure(
+    input.origin,
+    "/api/experimental/desktop-tools/call",
+    {
+      method: "POST",
+      token,
+      tenant: input.tenantId,
+      cache: "no-store",
+      body: {
+        agent_id: input.id,
+        manifest_revision: manifest.manifest_revision,
+        skills: manifest.skills.map((skill) => ({ resource_id: skill.resource_id, digest: skill.digest })),
+        platform: runtimePlatform,
+        ...call,
+      },
+    },
+    signal,
+  )
+
+  if (!reply.ok || signal.aborted)
+    return { ok: false, message: "Server tool disconnected; result unknown. Do not replay automatically." }
+
+  if (reply.value.status !== 200)
+    return {
+      ok: false,
+      message: [401, 403, 409].includes(reply.value.status)
+        ? "Server tool authorization or manifest changed. Refresh the enterprise agent before continuing."
+        : `Server tool request failed (${reply.value.status}); result may be unknown. Do not replay automatically.`,
+    }
+  const data = decode(reply.value, decodeToolResult)?.data
+
+  if (
+    !data ||
+    data.agent_id !== input.id ||
+    data.manifest_revision !== manifest.manifest_revision ||
+    data.tool_id !== call.tool_id ||
+    data.call_id !== call.call_id
+  )
+    return {
+      ok: false,
+      message: "Server tool response did not match this call; result unknown. Do not replay automatically.",
+    }
+
+  return { ok: true, result: data.result }
+}
+
 const decodeManifest = Schema.decodeUnknownOption(
   Schema.Struct({ status: Schema.Literal("success"), data: RuntimeManifest }),
 )
@@ -173,6 +243,12 @@ const decodeManifest = Schema.decodeUnknownOption(
 const runtimePlatform = process.platform === "win32" ? "win32" : "posix"
 
 type RuntimeFailure = Exclude<RsmAgentResult, { status: "ready" }>
+
+export class RuntimePackageError extends Error {
+  constructor(readonly status: RuntimeFailure["status"]) {
+    super("Enterprise skill package unavailable")
+  }
+}
 
 function runtimeFailure(status: number): RuntimeFailure {
   switch (status) {
@@ -740,7 +816,9 @@ export async function readSkillPackage(
     },
   })
 
-  if (!response.ok || !response.body) throw new Error("Enterprise skill package unavailable")
+  if (!response.ok) throw new RuntimePackageError(runtimeFailure(response.status).status)
+
+  if (!response.body) throw new Error("Enterprise skill package unavailable")
   const chunks: Uint8Array[] = []
   let size = 0
   const reader = response.body.getReader()
