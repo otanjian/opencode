@@ -67,6 +67,14 @@ Mac 沿用 ad-hoc 签名，无 Developer ID 签名及 Apple 公证；Windows 无
 
 修复前回归为 1 pass / 4 fail；修复后包含真实 HTTP 技能包下载入口，共 45 pass / 0 fail、210 assertions。最终安装包已实际验证此恢复路径。
 
-## 发布状态
+## 发布完成（2026-12-12）
 
-实际功能验收已通过。三平台安装包及 3 份 SHA-256 文件已上传至 [RDAI 0.0.2](https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/tag/v0.0.2)（Release ID 1162）。三份校验文件已匿名读取并匹配；安装包本体的匿名整文件校验继续进行。Apple 芯片包已经通过真实 Chrome 完整下载及 SHA-256 比对，Intel 下载继续进行。Mac 再次自动锁屏，Windows 浏览器检查与最终下载页检查等待手动解锁。rdai2 下载清单尚未切换。
+- 正式 Release：[RDAI 0.0.2](https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/tag/v0.0.2)，ID 1162，非预发布；三平台安装包和 3 份 SHA-256 文件均已上传，附件大小与本地产物一致。
+- 用户明确「windows的下载不用检查了」「不用做下载测试了」，已停止剩余下载测试，不再将重复下载作为发布前置条件。
+- 已完成部分：两份 Mac 包均经真实 Chrome 完整下载，并与本地产物逐字节摘要一致；三份 SHA-256 文件均匿名读取并匹配。Windows 浏览器已识别正确文件名并触发下载，随后取消重复传输。安装包本体的匿名整文件下载在完成前停止，不记录为完整哈希验证通过。
+- `rdai2:D:/rdai/rsmagent/channel/web/static/desktop/releases.json` 已原子切换，保留 0.0.1 与测试版历史；备份位于 `D:/rdai/release-checks/0.0.2/releases-before-live.json`。无服务重启。
+- 公共清单与本地发布清单完全一致，SHA-256 为 `02c6e962d7a8dc7d82344b49eb2dff5ba94a0fd52221658cd01b07d9ded27730`，响应 `Cache-Control: no-cache`。
+- 真实 Chrome 刷新 [rdai2 下载页](http://183.251.94.94:9900/download#dl-packages)，已显示「当前版本 0.0.2 · 2026.12.12」；分别选择 Apple 芯片、Intel 芯片，核对 Mac 链接及 Windows 链接均指向对应 0.0.2 安装包。仅核对页面与链接，没有再次启动下载测试。
+- 记录文件：`/tmp/rsm-release-0.0.2/final/artifacts.json`、`browser-downloads.json`、`download-test-waiver.json`、`download-page-verification.json`。用户目录中的两份 Mac 下载文件保留。
+
+安装包的功能、架构、签名和未覆盖项仍按上文记录；停止下载测试不扩展为 Intel/Windows 原生 GUI 验收通过。
