@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import type { OpenCodeEvent, AutomationInfo, SessionMessageInfo } from "@opencode/client/promise"
+import type { DesktopExtensions, OpenCodeEvent, AutomationInfo, SessionMessageInfo } from "@opencode/client/promise"
 import { Permission } from "@opencode/schema/permission"
 import { artifactKind, artifactMime } from "@opencode/util/artifact"
 import { Model } from "@opencode/schema/model"
@@ -137,6 +137,7 @@ export interface MockServerConfig {
   mcpResourceFailures?: () => boolean
   // Runs on DELETE .../connect/oauth/:attemptID, which closes an OAuth attempt the dialog left.
   onIntegrationOAuthCancel?: (attemptID: string) => void
+  extensions?: Resolvable<DesktopExtensions>
   plugins?: Resolvable<unknown[]>
   skills?: Resolvable<unknown[]>
   // Replaces the `/api/worktree` inventory, which defaults to the directory plus project sandboxes.
@@ -934,6 +935,8 @@ function mockHandlers(
               data: Predicate.isFunction(config.commands) ? config.commands(directory) : config.commands ?? [],
             }
           }),
+        desktopExtensions: () =>
+          Effect.sync(() => ({ location: location(config), data: resolve(config.extensions ?? { tools: [] }) })),
         skill: () => Effect.sync(() => ({ location: location(config), data: resolve(config.skills ?? []) })),
         plugin: () => Effect.sync(() => ({ location: location(config), data: resolve(config.plugins ?? []) })),
         mcp: (ctx) =>

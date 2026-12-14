@@ -9,7 +9,6 @@ import { createAgentInstallations } from "./installations"
 import type { RsmAgentRequest, RsmStatus } from "../../shared/ipc-rpc/rsm"
 import { RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { createRsmBroker, RsmBrokerError, type RsmBroker, type RsmBrokerOptions } from "./broker"
-import type { RuntimeManifest } from "./client"
 
 type TokenRequest = {
   readonly code: string
@@ -30,7 +29,7 @@ type Agent = {
   token: (body?: TokenRequest) => Reply
   me: () => Reply
   context: (tenantId: string) => Reply
-  runtime: (path: string) => Reply
+  runtime: (path: string, body?: TokenRequest) => Reply
   model: () => Reply
   workbench: (tenantId: string) => Reply
   logout: () => Reply
@@ -87,7 +86,13 @@ function startAgent(): Agent {
 
       if (url.pathname === "/api/desktop/runtime/model-config") return agent.model()
 
-      if (url.pathname.startsWith("/api/desktop/runtime/")) return agent.runtime(url.pathname)
+      if (
+        url.pathname.startsWith("/api/desktop/runtime/") ||
+        url.pathname.startsWith("/api/experimental/desktop-resources/") ||
+        url.pathname === "/api/skills" ||
+        url.pathname === "/api/tools"
+      )
+        return agent.runtime(url.pathname, body)
 
       if (url.pathname === "/api/agents" && url.searchParams.get("view") === "workbench")
         return agent.workbench(request.headers.get("x-tenant-id") ?? "")
@@ -304,17 +309,22 @@ describe("enterprise account broker", () => {
       changed: () => {},
     })
 
+    const invalidated: string[] = []
+
     const runtime: NonNullable<RsmBrokerOptions["runtime"]> = async (
       input,
       resource,
       signal,
       authorize,
       getPackage,
+      callTool,
     ) => {
-      if (resource.agent_id === "two") return native.activate(input, resource, signal, authorize, getPackage)
+      if (resource.manifest_revision === "rev-broken") return { status: "incompatible" }
+
+      if (resource.agent_id === "two") return native.activate(input, resource, signal, authorize, getPackage, callTool)
 
       if (input.action === "install")
-        expect((await native.activate(input, resource, signal, authorize, getPackage)).status).toBe("ready")
+        expect((await native.activate(input, resource, signal, authorize, getPackage, callTool)).status).toBe("ready")
       calls.push(input.action + ":" + resource.agent_id)
 
       return ready
@@ -323,6 +333,7 @@ describe("enterprise account broker", () => {
     const open = async (db: typeof database.db, activate = runtime) => {
       const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
         runtime: activate,
+        invalidate: (id) => invalidated.push(id),
         installations: createAgentInstallations(db),
       })
 
@@ -394,27 +405,49 @@ describe("enterprise account broker", () => {
       expect(restored.status().launchPermissions).toEqual([{ id: "one", status: "ready" }])
       const requests = agent.calls.length
       expect(await restored.agentAction(launch)).toEqual(ready)
-      expect(agent.calls).toHaveLength(requests)
+      expect(agent.calls.slice(requests).map((call) => call.path)).toEqual(["/api/desktop/runtime/authorize"])
       expect(downloads()).toBe(beforeLaunch)
       reopened.db.$client.exec("UPDATE rsm_agent_install SET manifest = NULL")
       expect(restored.status().installed).toEqual([])
       expect(await restored.agentAction(launch)).toEqual(ready)
       expect(downloads()).toBe(beforeLaunch)
-      expect(agent.calls).toHaveLength(requests)
+      expect(agent.calls).toHaveLength(requests + 2)
       expect(restored.status().installed).toEqual([{ id: "one", name: "Analyst" }])
       manifest.manifest_revision = "rev-2"
       restored.revalidate()
       expect(restored.status().launchPermissions).toBeUndefined()
       await waitFor(() => restored.status().launchPermissions)
-      expect(restored.status().launchPermissions).toEqual([{ id: "one", status: "changed" }])
-      expect(await restored.agentAction(launch)).toEqual({ status: "changed" })
+      expect(restored.status().launchPermissions).toEqual([{ id: "one", status: "ready" }])
+      expect(records.get(scope, "one")?.manifest?.manifest_revision).toBe("rev-2")
+      expect(records.get(scope, "one")?.workspaceRevision).toBe("rev-1")
+      expect(await restored.agentAction(launch)).toEqual(ready)
+      manifest.manifest_revision = "rev-3"
+      expect(await restored.agentAction(launch)).toEqual(ready)
+      expect(records.get(scope, "one")?.manifest?.manifest_revision).toBe("rev-3")
+      expect(records.get(scope, "one")?.workspaceRevision).toBe("rev-1")
+      // A known new revision supersedes its running binding even if a replacement cannot be installed.
+      manifest.manifest_revision = "rev-broken"
+      invalidated.length = 0
+      await restored.agentCatalog()
+      expect(invalidated).toEqual(["one"])
+      expect((await restored.agentAction(launch)).status).toBe("incompatible")
+      expect(records.get(scope, "one")?.manifest?.manifest_revision).toBe("rev-3")
       agent.runtime = () => json({ status: "error", code: "distribution_forbidden" }, 403)
       restored.revalidate()
       await waitFor(() => restored.status().launchPermissions)
       const deniedRequests = agent.calls.length
       expect(await restored.agentAction(launch)).toEqual({ status: "forbidden" })
       expect(agent.calls).toHaveLength(deniedRequests)
-      expect(calls).toEqual(["install:one", "launch:one", "install:one", "launch:one"])
+      expect(calls).toEqual([
+        "install:one",
+        "launch:one",
+        "install:one",
+        "launch:one",
+        "install:one",
+        "launch:one",
+        "install:one",
+        "launch:one",
+      ])
       const saved = records.get(scope, "one")?.manifest
 
       if (!saved) throw new Error("Missing installed manifest")
@@ -1242,103 +1275,112 @@ describe("enterprise account broker", () => {
     broker.dispose()
   })
 
-  test("reads the skills and tools the server declares for each installed agent", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "rsm-catalog-"))
-    const database = openDatabase(path.join(dir, "drafts.sqlite"))
-    const scope = { origin: agent.origin, userId: "user-1", tenantId: "tenant-a" }
+  test("syncs public resources at login with no installations and isolates a refused list", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "rsm-catalog-"))
+    const database = openDatabase(path.join(root, "drafts.sqlite"))
+    const installations = createAgentInstallations(database.db)
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, { installations, resourceRoot: root })
 
-    const manifest: RuntimeManifest = {
-      protocol_version: 1,
-      instance_id: "instance",
-      tenant_id: scope.tenantId,
-      agent_id: "one",
-      manifest_revision: "rev-1",
-      name: "SAP 助手",
-      description: "",
-      instructions: "",
-      model_preference: null,
-      tools: [{ tool_id: "sap-abap", required: true, execution: "local", compatibility: "supported" }],
-      skills: [
-        {
-          resource_id: "resource-1",
-          name: "abap-create",
-          description: "Create ABAP objects",
-          digest: "digest-1",
-          entrypoint: "SKILL.md",
-          required: true,
-          platform: "posix",
-          resources: [{ relative_path: "SKILL.md", size: 12, digest: "digest-2" }],
-          dependencies: ["xlsxwriter"],
-          missing_dependencies: [],
-        },
-      ],
-      requirements: { tools_enumerated: true, withheld_skills: ["secret"], invalid_skills: [] },
-      compatibility: { executable: true, reason: "", unsupported: [] },
+    const builtin = {
+      resource_id: "builtin:docs",
+      name: "docs",
+      description: "Docs",
+      authorization_source: "public_builtin",
+      enabled: true,
     }
 
-    const installations = createAgentInstallations(database.db)
+    const shared = {
+      ...builtin,
+      resource_id: "local:other",
+      name: "other",
+      authorization_source: "shared",
+      enabled: false,
+    }
 
-    expect(await brokerOver(agent, redirectTo(agent), undefined, { installations }).broker.agentCatalog()).toEqual({
-      status: "expired",
-    })
-
-    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
-      installations,
-      catalogMcp: () => ["sap-abap", "sap-pyrfc"],
-    })
-
-    broker.login()
-    await waitFor(() => broker.status().permission?.status === "verified" || undefined)
-    // Nothing installed is a real answer, not a failure.
-    expect(await broker.agentCatalog()).toEqual({ status: "ready", agents: [] })
-
-    installations.save(scope, manifest)
-    agent.runtime = (path) => {
-      if (path === "/api/desktop/runtime/bootstrap")
+    const tool = { resource_id: "builtin:read", name: "read", description: "Read", personal: { token: "private" } }
+    let refused = false
+    const hold = deferred<Response>()
+    agent.runtime = (url) => {
+      if (url.endsWith("/bootstrap"))
         return json({ status: "success", data: { protocol_version: 1, instance_id: "instance" } })
 
-      return json({ status: "success", data: manifest })
+      if (url === "/api/tools") return json({ status: "success", tools: [tool, tool] })
+
+      if (url === "/api/skills") {
+        if (refused) return json({ status: "error" }, 403)
+
+        return json({
+          status: "success",
+          skills: [
+            shared,
+            builtin,
+            shared,
+            { ...shared, resource_id: "local:personal", layer: "user" },
+            { ...shared, resource_id: "private:a", authorization_source: "private" },
+            { ...builtin, resource_id: "builtin:secret", authorization_source: "restricted_builtin" },
+            { ...builtin, resource_id: "builtin:private", private: true },
+          ],
+        })
+      }
+
+      if (url === "/api/experimental/desktop-resources/skill-package") return hold.promise
+
+      return json({}, 404)
     }
 
-    expect(await broker.agentCatalog()).toEqual({
-      status: "ready",
-      agents: [
-        {
-          id: "one",
-          name: "SAP 助手",
-          tools: [{ id: "sap-abap", required: true, execution: "local", compatibility: "supported" }],
-          skills: [
-            {
-              id: "resource-1",
-              name: "abap-create",
-              description: "Create ABAP objects",
-              required: true,
-              platform: "posix",
-              dependencies: ["xlsxwriter"],
-              missing: [],
-              files: 1,
-            },
+    try {
+      expect(await broker.agentCatalog()).toEqual({ status: "expired" })
+      broker.login()
+      await waitFor(() => broker.status().launchPermissions)
+      expect(broker.status().installed).toEqual([])
+
+      for (const route of ["/api/skills", "/api/tools"]) {
+        const call = await waitFor(() => callTo(agent, route))
+        expect(call.headers.get("authorization")).toBe("Bearer token-1")
+        expect(call.headers.get("x-tenant-id")).toBe("tenant-a")
+      }
+
+      const reads = [broker.agentCatalog(), broker.agentCatalog()]
+      hold.resolve(json({ status: "error" }, 404))
+      const [first, second] = await Promise.all(reads)
+      expect(first).toEqual(second)
+      expect(callsTo(agent, "/api/skills")).toHaveLength(1)
+      expect(callsTo(agent, "/api/experimental/desktop-resources/skill-package")).toHaveLength(1)
+      expect(first).toEqual({
+        status: "ready",
+        skills: {
+          status: "ready",
+          items: [
+            { id: "builtin:docs", name: "docs", description: "Docs", source: "public_builtin", state: "catalog-only" },
+            { id: "local:other", name: "other", description: "Docs", source: "shared", state: "disabled" },
           ],
-          mcp: ["sap-abap", "sap-pyrfc"],
-          toolsEnumerated: true,
-          withheld: ["secret"],
-          invalid: [],
         },
-      ],
-    })
-
-    // A server that cannot answer leaves the saved manifest as the catalog, so the screen still shows what it has.
-    agent.runtime = () => json({ status: "error", code: "unavailable" }, 503)
-
-    const fallback = await broker.agentCatalog()
-
-    expect(fallback.status === "ready" && fallback.agents[0]?.skills.map((skill) => skill.name)).toEqual([
-      "abap-create",
-    ])
-
-    broker.logout()
-    broker.dispose()
-    database.close()
-    await rm(dir, { recursive: true, force: true })
+        tools: { status: "ready", items: [{ id: "builtin:read", name: "read", description: "Read", explicit: false }] },
+      })
+      const files = await Array.fromAsync(new Bun.Glob("*/.rdai/tools/catalog.json").scan({ cwd: root, dot: true }))
+      expect(files).toHaveLength(1)
+      const stored = await Bun.file(path.join(root, files[0])).text()
+      expect(stored).toContain("builtin:read")
+      expect(stored).not.toContain("private")
+      expect(stored).not.toContain("token-1")
+      refused = true
+      const next = await broker.agentCatalog()
+      expect(next).toMatchObject({
+        status: "ready",
+        skills: { status: "forbidden", items: [] },
+        tools: { status: "ready" },
+      })
+      const pending = deferred<Response>()
+      agent.runtime = (url) => (url === "/api/tools" ? pending.promise : json({}, 403))
+      const late = broker.agentCatalog()
+      await waitFor(() => callsTo(agent, "/api/tools")[2])
+      broker.logout()
+      pending.resolve(json({ status: "success", tools: [tool] }))
+      expect((await late).status).not.toBe("ready")
+    } finally {
+      broker.dispose()
+      database.close()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

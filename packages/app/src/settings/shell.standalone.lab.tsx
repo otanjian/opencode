@@ -159,7 +159,11 @@ function accountPlatform(status: RsmStatus): Platform {
     rsm: {
       agentAction: async () => ({ status: "runtime-missing" }),
       listWorkbench: async () => ({ status: "ready", agents: [], installed: [] }),
-      agentCatalog: async () => ({ status: "ready", agents: [] }),
+      agentCatalog: async () => ({
+        status: "ready",
+        skills: { status: "ready", items: [] },
+        tools: { status: "ready", items: [] },
+      }),
       agentAvatar: async () => null,
       status: respond,
       setServer: respond,

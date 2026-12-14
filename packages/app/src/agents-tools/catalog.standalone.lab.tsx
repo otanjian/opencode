@@ -47,6 +47,7 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
 
   const [opened, setOpened] = createSignal<string[]>([])
   const attempts = new Set<string>()
+  let catalogReads = 0
 
   const sapSnapshot = async () => ({
     settings: {
@@ -91,30 +92,51 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
         return installed.has(id) ? { status: "ready", localId: "native-" + id, server: "lab" } : { status: "missing" }
       },
       agentAvatar: async () => null,
-      agentCatalog: async (): Promise<RsmAgentCatalog> => ({
-        status: "ready",
-        agents: [...installed].map((id) => ({
-          id,
-          name: id,
-          tools: [{ id: "sap.adt_create_object", required: true, execution: "local", compatibility: "supported" }],
-          skills: [
-            {
-              id: "abap-create",
-              name: "abap-create",
-              description: "创建新 ABAP 对象的完整流程与规范，经 SAP开发舱 MCP 完成生命周期。",
-              required: true,
-              platform: "posix",
-              dependencies: [],
-              missing: [],
-              files: 1,
-            },
-          ],
-          mcp: ["sap-abap", "sap-pyrfc"],
-          toolsEnumerated: true,
-          withheld: [],
-          invalid: [],
-        })),
-      }),
+      agentCatalog: async (): Promise<RsmAgentCatalog> => {
+        catalogReads += 1
+
+        if (team !== teams[0])
+          return { status: "ready", skills: { status: "ready", items: [] }, tools: { status: "forbidden", items: [] } }
+
+        return {
+          status: "ready",
+          skills: {
+            status: "ready",
+            items: [
+              ...(catalogReads === 1
+                ? [
+                    {
+                      id: "local:invoice",
+                      name: "Invoice review",
+                      description: "Check invoice totals and tax rates.",
+                      source: "shared" as const,
+                      state: "synced" as const,
+                    },
+                  ]
+                : []),
+              {
+                id: "builtin:docx",
+                name: "Word documents",
+                description: "Read and update documents.",
+                source: "public_builtin",
+                state: "catalog-only",
+              },
+            ],
+          },
+          tools: {
+            status: "ready",
+            items: [
+              { id: "builtin:read", name: "Read", description: "Inspect files in the workspace.", explicit: false },
+              {
+                id: "mcp:reports:query",
+                name: "Query reports",
+                description: "Find monthly reports by date.",
+                explicit: true,
+              },
+            ],
+          },
+        }
+      },
       setServer: snapshot,
       login: snapshot,
       logout: snapshot,

@@ -24,10 +24,10 @@ for (const scenario of ["failed", "unavailable"] as const) {
       scenario,
     })
     const view = page.getByTestId("rsm-recovery")
-    await expect(view.getByTestId("catalog-state")).toHaveText("failed")
     await expect(view.locator('p[role="status"]')).toBeVisible()
     await view.getByRole("button", { name: "Try again", exact: true }).click()
-    await expect(view.getByTestId("catalog-state")).toHaveText("ready")
+    await expect(view.getByText("No public skills are visible in this team.")).toBeVisible()
+    await expect(view.getByRole("button", { name: "Refresh" })).toBeEnabled()
   })
 }
 
@@ -35,6 +35,6 @@ test("catalog permission loading remains a loading state", async ({ mount, page 
   await mount("ui-line-comment--editor")
   await page.evaluate(async (url) => (await import(url)).mountRecovery("loading"), fixture)
   const view = page.getByTestId("rsm-recovery")
-  await expect(view.getByTestId("catalog-state")).toHaveText("loading")
+  await expect(view.getByLabel("Loading catalog")).toBeVisible()
   await expect(view.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0)
 })

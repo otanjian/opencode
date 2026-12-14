@@ -241,9 +241,19 @@
   }
 
   .agent-catalog-skill-copy {
+    overflow-wrap: anywhere;
     display: flex;
     min-width: 0;
     flex-direction: column;
+    gap: 2px;
+  }
+
+  .agent-catalog-resource-status {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    align-items: flex-end;
+    margin-inline-start: auto;
     gap: 2px;
   }
 

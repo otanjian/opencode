@@ -303,56 +303,33 @@ export type RsmWorkbench = typeof RsmWorkbench.Type
 
 export const RsmListWorkbench = Rpc.make("RsmListWorkbench", { success: RsmWorkbench })
 
-/** One tool the agent's server manifest declares. Only a `local` execution can run on this desktop. */
+const catalogStatus = Schema.Literals(["ready", "forbidden", "failed", "unavailable"])
+
 export const RsmCatalogTool = Schema.Struct({
   id: Schema.NonEmptyString,
-  required: Schema.Boolean,
-  execution: Schema.String,
-  compatibility: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  explicit: Schema.Boolean,
 })
 
 export type RsmCatalogTool = typeof RsmCatalogTool.Type
 
-/** One skill the agent's server manifest declares, as the enterprise runtime installs it. */
 export const RsmCatalogSkill = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.String,
   description: Schema.String,
-  required: Schema.Boolean,
-  platform: Schema.String,
-  dependencies: Schema.Array(Schema.String),
-  /** Dependencies the manifest itself reports as missing on this platform. */
-  missing: Schema.Array(Schema.String),
-  files: Schema.Int,
+  source: Schema.Literals(["public_builtin", "shared"]),
+  state: Schema.Literals(["synced", "catalog-only", "disabled", "failed"]),
 })
 
 export type RsmCatalogSkill = typeof RsmCatalogSkill.Type
 
-/**
- * What the server declares for one installed agent, plus the MCP servers this desktop connects for it.
- *
- * Reading the server again on every request is what keeps the list in sync: a skill or tool the server adds shows
- * without reinstalling, and the saved manifest only stands in when the server could not be reached.
- */
-export const RsmCatalogAgent = Schema.Struct({
-  id: Schema.NonEmptyString,
-  name: Schema.String,
-  tools: Schema.Array(RsmCatalogTool),
-  skills: Schema.Array(RsmCatalogSkill),
-  /** MCP server names the desktop binds, so their tools reach the agent without being in the server's catalog. */
-  mcp: Schema.Array(Schema.String),
-  /** Whether the manifest enumerates every tool. A false answer means the server declares the list incomplete. */
-  toolsEnumerated: Schema.Boolean,
-  /** Skills the server withheld from this desktop. */
-  withheld: Schema.Array(Schema.String),
-  /** Skills the server rejected while building the manifest. */
-  invalid: Schema.Array(Schema.Struct({ id: Schema.String, code: Schema.String })),
-})
-
-export type RsmCatalogAgent = typeof RsmCatalogAgent.Type
-
 export const RsmAgentCatalog = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("ready"), agents: Schema.Array(RsmCatalogAgent) }),
+  Schema.Struct({
+    status: Schema.Literal("ready"),
+    skills: Schema.Struct({ status: catalogStatus, items: Schema.Array(RsmCatalogSkill) }),
+    tools: Schema.Struct({ status: catalogStatus, items: Schema.Array(RsmCatalogTool) }),
+  }),
   Schema.Struct({ status: Schema.Literals(["expired", "forbidden", "unavailable", "failed"]) }),
 ])
 

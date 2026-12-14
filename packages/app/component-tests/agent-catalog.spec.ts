@@ -65,3 +65,34 @@ test("disables installed cards until login grants access and when permission is 
   await view.getByRole("button", { name: "Allow launch", exact: true }).click()
   await expect(launch).toBeEnabled()
 })
+
+test("the public skills directory works before installation and reflects refresh and team changes", async ({
+  mount,
+}) => {
+  const view = await mount("agent-directory--skills")
+  await expect(view.getByRole("listitem")).toHaveCount(2)
+  await expect(view.getByText("Invoice review", { exact: true })).toBeVisible()
+  await expect(view.getByText("Synced", { exact: true })).toBeVisible()
+  await expect(view.getByText("Catalog only", { exact: true })).toBeVisible()
+  await view.getByRole("button", { name: "Refresh", exact: true }).click()
+  await expect(view.getByRole("listitem")).toHaveCount(1)
+  await expect(view.getByText("Invoice review", { exact: true })).toHaveCount(0)
+  await view.getByRole("button", { name: "Switch team" }).click()
+  await expect(view.getByText("No public skills are visible in this team.")).toBeVisible()
+  await expect(view.getByRole("listitem")).toHaveCount(0)
+})
+
+test("the public tool catalog has its own permission and excludes local gateways", async ({ mount }) => {
+  const view = await mount("agent-directory--tools")
+  await expect(view.getByRole("listitem")).toHaveCount(2)
+  await expect(view.getByText("builtin:read", { exact: true })).toBeVisible()
+  await expect(view.getByText("mcp:reports:query", { exact: true })).toBeVisible()
+  await expect(view.getByText("sap-pyrfc")).toHaveCount(0)
+  const search = view.getByRole("searchbox")
+  await search.fill("reports")
+  await expect(view.getByRole("listitem")).toHaveCount(1)
+  await search.clear()
+  await view.getByRole("button", { name: "Switch team" }).click()
+  await expect(view.locator('p[role="status"]')).toHaveText("You don’t have permission to view this catalog.")
+  await expect(view.getByRole("listitem")).toHaveCount(0)
+})

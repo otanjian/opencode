@@ -1,4 +1,4 @@
-import { RsmIntent } from "@opencode/schema/rsm-runtime"
+import { RsmIntent, RsmToolResult, type RsmToolCall, type RsmToolReply } from "@opencode/schema/rsm-runtime"
 import { RsmModel } from "@opencode/schema/rsm-model"
 import { RsmSync } from "@opencode/schema/rsm-sync"
 import { createHash, randomBytes } from "node:crypto"
@@ -128,17 +128,24 @@ export const RuntimeManifest = Schema.Struct({
   model_preference: Schema.NullOr(
     Schema.Struct({ provider: Schema.optionalKey(Schema.String), model: Schema.optionalKey(Schema.String) }),
   ),
+  desktop_plugins: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   tools: Schema.Array(
     Schema.Struct({
       tool_id: Schema.NonEmptyString,
       required: Schema.Boolean,
       execution: Schema.String,
       compatibility: Schema.String,
+      mcp_server: Schema.optionalKey(Schema.Struct({ id: Schema.NonEmptyString, name: Schema.String })),
+      name: Schema.optionalKey(Schema.String),
+      description: Schema.optionalKey(Schema.String),
+      input_schema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+      output_schema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     }),
   ),
   skills: Schema.Array(
     Schema.Struct({
       resource_id: Schema.NonEmptyString,
+      authorization_source: Schema.optionalKey(Schema.String),
       name: Schema.String,
       description: Schema.String,
       digest: Schema.NonEmptyString,
@@ -166,6 +173,72 @@ export const RuntimeManifest = Schema.Struct({
 
 export type RuntimeManifest = typeof RuntimeManifest.Type
 
+const decodeToolResult = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    data: Schema.Struct({
+      agent_id: Schema.String,
+      manifest_revision: Schema.String,
+      tool_id: Schema.String,
+      call_id: Schema.String,
+      result: RsmToolResult,
+    }),
+  }),
+)
+
+export async function callServerTool(
+  input: RsmAgentRequest,
+  token: string,
+  manifest: RuntimeManifest,
+  call: RsmToolCall,
+  signal: AbortSignal,
+): Promise<RsmToolReply> {
+  const reply = await requestOrFailure(
+    input.origin,
+    "/api/experimental/desktop-tools/call",
+    {
+      method: "POST",
+      token,
+      tenant: input.tenantId,
+      cache: "no-store",
+      body: {
+        agent_id: input.id,
+        manifest_revision: manifest.manifest_revision,
+        skills: manifest.skills.map((skill) => ({ resource_id: skill.resource_id, digest: skill.digest })),
+        platform: runtimePlatform,
+        ...call,
+      },
+    },
+    signal,
+  )
+
+  if (!reply.ok || signal.aborted)
+    return { ok: false, message: "Server tool disconnected; result unknown. Do not replay automatically." }
+
+  if (reply.value.status !== 200)
+    return {
+      ok: false,
+      message: [401, 403, 409].includes(reply.value.status)
+        ? "Server tool authorization or manifest changed. Refresh the enterprise agent before continuing."
+        : `Server tool request failed (${reply.value.status}); result may be unknown. Do not replay automatically.`,
+    }
+  const data = decode(reply.value, decodeToolResult)?.data
+
+  if (
+    !data ||
+    data.agent_id !== input.id ||
+    data.manifest_revision !== manifest.manifest_revision ||
+    data.tool_id !== call.tool_id ||
+    data.call_id !== call.call_id
+  )
+    return {
+      ok: false,
+      message: "Server tool response did not match this call; result unknown. Do not replay automatically.",
+    }
+
+  return { ok: true, result: data.result }
+}
+
 const decodeManifest = Schema.decodeUnknownOption(
   Schema.Struct({ status: Schema.Literal("success"), data: RuntimeManifest }),
 )
@@ -173,6 +246,12 @@ const decodeManifest = Schema.decodeUnknownOption(
 const runtimePlatform = process.platform === "win32" ? "win32" : "posix"
 
 type RuntimeFailure = Exclude<RsmAgentResult, { status: "ready" }>
+
+export class RuntimePackageError extends Error {
+  constructor(readonly status: RuntimeFailure["status"]) {
+    super("Enterprise skill package unavailable")
+  }
+}
 
 function runtimeFailure(status: number): RuntimeFailure {
   switch (status) {
@@ -703,6 +782,8 @@ const PackageFile = Schema.Struct({
   size: Schema.Int,
 })
 
+const PackageEntries = Schema.Array(Schema.Struct({ ...PackageFile.fields, body_base64: Schema.String }))
+
 const PackageData = Schema.Struct({
   agent_id: Schema.String,
   manifest_revision: Schema.String,
@@ -710,7 +791,7 @@ const PackageData = Schema.Struct({
   digest: Schema.String,
   platform: Schema.String,
   resources: Schema.Array(PackageFile),
-  entries: Schema.Array(Schema.Struct({ ...PackageFile.fields, body_base64: Schema.String })),
+  entries: PackageEntries,
 })
 
 export type SkillPackage = typeof PackageData.Type
@@ -740,7 +821,25 @@ export async function readSkillPackage(
     },
   })
 
-  if (!response.ok || !response.body) throw new Error("Enterprise skill package unavailable")
+  const data = decode(await packageBody(response), decodePackage)?.data
+
+  if (
+    !data ||
+    data.agent_id !== input.id ||
+    data.manifest_revision !== manifest.manifest_revision ||
+    data.resource_id !== skill.resource_id ||
+    data.digest !== skill.digest ||
+    data.platform !== runtimePlatform
+  )
+    throw new Error("Enterprise skill package does not match its manifest")
+
+  return data
+}
+
+async function packageBody(response: Response) {
+  if (!response.ok) throw new RuntimePackageError(runtimeFailure(response.status).status)
+
+  if (!response.body) throw new Error("Enterprise skill package unavailable")
   const chunks: Uint8Array[] = []
   let size = 0
   const reader = response.body.getReader()
@@ -759,17 +858,116 @@ export async function readSkillPackage(
     chunks.push(next.value)
   }
 
-  const data = decode({ status: 200, body: Buffer.concat(chunks).toString("utf8") }, decodePackage)?.data
+  return { status: 200, body: Buffer.concat(chunks).toString("utf8") }
+}
+
+const CatalogItem = Schema.Struct({
+  resource_id: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  description: Schema.String,
+})
+
+const decodeSkills = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    skills: Schema.Array(
+      Schema.Struct({
+        ...CatalogItem.fields,
+        display_name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        authorization_source: Schema.optionalKey(Schema.String),
+        enabled: Schema.Boolean,
+        private: Schema.optionalKey(Schema.Boolean),
+        layer: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
+)
+
+const decodeTools = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    tools: Schema.Array(
+      Schema.Struct({
+        ...CatalogItem.fields,
+        requires_explicit_binding: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  }),
+)
+
+export type CatalogScope = Pick<RsmAgentRequest, "origin" | "userId" | "tenantId"> & { instanceId?: string }
+
+export async function readCatalog(scope: CatalogScope, token: string, signal: AbortSignal) {
+  const get = async <A>(path: string, parse: (reply: Reply) => A | undefined) => {
+    const reply = await requestOrFailure(
+      scope.origin,
+      path,
+      { method: "GET", tenant: scope.tenantId, token, cache: "no-store" },
+      signal,
+    )
+
+    if (!reply.ok) return { status: "failed" } as const
+
+    if (reply.value.status === 401) return { status: "expired" } as const
+
+    if (reply.value.status === 403) return { status: "forbidden" } as const
+
+    if ([404, 503].includes(reply.value.status)) return { status: "unavailable" } as const
+    const data = reply.value.status === 200 ? parse(reply.value) : undefined
+
+    return data ? ({ status: "ready", data } as const) : ({ status: "failed" } as const)
+  }
+
+  const [skills, tools] = await Promise.all([
+    get("/api/skills", (reply) => decode(reply, decodeSkills)),
+    get("/api/tools", (reply) => decode(reply, decodeTools)),
+  ])
+
+  return { skills, tools }
+}
+
+const decodePublicPackage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    status: Schema.Literal("success"),
+    data: Schema.Struct({
+      instance_id: Schema.NonEmptyString,
+      tenant_id: Schema.NonEmptyString,
+      resource_id: Schema.NonEmptyString,
+      platform: Schema.String,
+      digest: Schema.NonEmptyString,
+      resources: Schema.Array(PackageFile),
+      entries: Schema.optionalKey(PackageEntries),
+    }),
+  }),
+)
+
+export async function readPublicPackage(
+  scope: CatalogScope,
+  token: string,
+  resource: string,
+  signal: AbortSignal,
+  known?: string,
+) {
+  const response = await requestResponse(scope.origin, "/api/experimental/desktop-resources/skill-package", {
+    method: "POST",
+    token,
+    tenant: scope.tenantId,
+    signal,
+    cache: "no-store",
+    body: { resource_id: resource, platform: runtimePlatform, known_digest: known },
+  })
+
+  const data = decode(await packageBody(response), decodePublicPackage)?.data
 
   if (
     !data ||
-    data.agent_id !== input.id ||
-    data.manifest_revision !== manifest.manifest_revision ||
-    data.resource_id !== skill.resource_id ||
-    data.digest !== skill.digest ||
-    data.platform !== runtimePlatform
+    data.tenant_id !== scope.tenantId ||
+    data.instance_id !== scope.instanceId ||
+    data.resource_id !== resource ||
+    data.platform !== runtimePlatform ||
+    (!data.entries && data.digest !== known)
   )
-    throw new Error("Enterprise skill package does not match its manifest")
+    throw new Error("Enterprise package identity or revision mismatch")
 
   return data
 }

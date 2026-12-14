@@ -51,7 +51,8 @@ function fixture(paths = ["SKILL.md", "scripts/example.txt"]) {
 }
 
 test("a verified skill is reused after restart and a changed copy is repaired", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "rdai-package-"))
+  const temp = await mkdtemp(path.join(tmpdir(), "rdai-package-"))
+  const root = path.join(temp, "packages")
   const { skill, pkg } = fixture()
 
   try {
@@ -62,11 +63,24 @@ test("a verified skill is reused after restart and a changed copy is repaired", 
     })
 
     expect(cached.path).toBe(first.path)
+    const pool = path.join(temp, ".rdai", "skills")
+
+    const migrated = await installSkill(
+      pool,
+      { ...skill, authorization_source: "shared" },
+      async () => {
+        throw new Error("a verified legacy copy already exists")
+      },
+      root,
+    )
+
+    expect(migrated.path).toStartWith(pool)
+    expect(await readFile(migrated.path, "utf8")).toBe("demo")
     await writeFile(first.path, "edit")
     await installSkill(root, skill, async () => pkg)
     expect(await readFile(first.path, "utf8")).toBe("demo")
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rm(temp, { recursive: true, force: true })
   }
 })
 
@@ -130,6 +144,7 @@ test("opening a skill agent does not look up environment names or Python modules
       new AbortController().signal,
       async () => true,
       async () => pkg,
+      async () => ({ ok: false, message: "no tools" }),
     )
 
     await expect(result).rejects.toBe(reachedLauncher)
@@ -178,6 +193,7 @@ test.each([
       async () => {
         throw new Error("unexpected skill download")
       },
+      async () => ({ ok: false, message: "no tools" }),
     )
 
     if (compatible) {
@@ -259,12 +275,96 @@ test("an agent bound to local MCP servers receives them in its runtime document"
         },
         new AbortController().signal,
         async () => true,
+        async () => {
+          throw new Error("unexpected skill download")
+        },
+        async () => ({ ok: false, message: "no tools" }),
       ),
     ).rejects.toBe(reachedLauncher)
 
     const [document] = await Array.fromAsync(new Bun.Glob("**/config/opencode.json").scan({ cwd: root }))
 
-    expect(await Bun.file(path.join(root, document)).json()).toMatchObject({ mcp: { servers: { "sap-pyrfc": server } } })
+    expect(await Bun.file(path.join(root, document)).json()).toMatchObject({
+      mcp: { servers: { "sap-pyrfc": server } },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("the first public skill goes to an identity pool and same-name private skills stay with their agents", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "rdai-scope-"))
+  const shared = fixture()
+  const own = fixture(["SKILL.md"])
+  const legacy = fixture(["SKILL.md", "legacy"])
+  const downloads: string[] = []
+
+  const runtime = createDesktopRuntime({
+    root,
+    home: root,
+    command: async () => {
+      throw new Error("must not start")
+    },
+    credential: () => {},
+    changed: () => {},
+  })
+
+  const install = (id: string, tenantId = "team", userId = "member", instance = "instance") =>
+    runtime.activate(
+      { action: "install", origin: "https://example.test", userId, tenantId, id },
+      {
+        protocol_version: 1,
+        instance_id: instance,
+        tenant_id: tenantId,
+        agent_id: id,
+        manifest_revision: "v1",
+        name: id,
+        description: "",
+        instructions: "",
+        model_preference: null,
+        tools: [],
+        skills: [
+          { ...shared.skill, authorization_source: "shared" },
+          { ...own.skill, name: "own", resource_id: "private:own", authorization_source: "private" },
+          { ...legacy.skill, name: "legacy", resource_id: "local:legacy" },
+        ],
+        requirements: { tools_enumerated: true, withheld_skills: [], invalid_skills: [] },
+        compatibility: { executable: true, reason: "", unsupported: [] },
+      },
+      new AbortController().signal,
+      async () => true,
+      async (skill) => {
+        downloads.push(skill.resource_id)
+
+        const pkg = new Map([
+          ["private:own", own.pkg],
+          ["local:legacy", legacy.pkg],
+          ["local:sample", shared.pkg],
+        ]).get(skill.resource_id)
+
+        if (!pkg) throw new Error("unexpected skill")
+
+        return { ...pkg, agent_id: id, resource_id: skill.resource_id }
+      },
+      async () => ({ ok: false, message: "no tools" }),
+    )
+
+  const files = (pattern: string) =>
+    Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: root, dot: true, onlyFiles: true }))
+
+  try {
+    expect(await install("one")).toMatchObject({ status: "ready" })
+    expect(await files("*/.rdai/skills/*/SKILL.md")).toHaveLength(1)
+    expect(await files("*/*/packages/*/SKILL.md")).toHaveLength(2)
+    expect(await install("two")).toMatchObject({ status: "ready" })
+    expect(downloads).toEqual(["local:sample", "private:own", "local:legacy", "private:own", "local:legacy"])
+    expect(await files("*/.rdai/skills/*/SKILL.md")).toHaveLength(1)
+    expect(await files("*/*/packages/*/SKILL.md")).toHaveLength(4)
+    await install("one", "other")
+    await install("one", "team", "other")
+    await install("one", "team", "member", "other")
+    expect(await files("*/.rdai/skills/*/SKILL.md")).toHaveLength(4)
+    expect(await files(".rdai/skills/*/SKILL.md")).toHaveLength(0)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

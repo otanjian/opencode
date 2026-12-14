@@ -545,9 +545,12 @@ test("summary catalogs load, refresh while cached, and tell errors from empty", 
   await expect(summary.getByRole("button", { name: "MCP", exact: true })).toBeVisible()
   await open("Plugins")
   await expect(menu("Plugins").getByRole("status")).toContainText("Loading")
+  const addPlugin = menu("Plugins").getByRole("button", { name: "Add a plugin with RDAI", exact: true })
+  await expect(addPlugin).toBeVisible()
   await expect(menu("Plugins").getByText("No plugins configured", { exact: true })).toHaveCount(0)
   prefetch.release()
   await expect(menu("Plugins").getByRole("alert")).toContainText("Request failed")
+  await expect(addPlugin).toBeVisible()
   await expect(menu("Plugins").getByText("No plugins configured", { exact: true })).toHaveCount(0)
 
   state.fail = false
@@ -877,10 +880,10 @@ test("Extensions lists open config files and skills in a side tab and start setu
   // An empty list offers a draft session in the global configuration's directory, its prompt filled in.
   await trigger.click()
   await row("Plugins").hover()
-  await list("Plugins").getByRole("button", { name: "Add a plugin with OpenCode", exact: true }).click()
+  await list("Plugins").getByRole("button", { name: "Add a plugin with RDAI", exact: true }).click()
   await expect(page).toHaveURL(/\/new-session\?/)
   await expect(page.locator('[data-component="composer-editor"]')).toContainText(
-    "Help me add a plugin to my global OpenCode config.",
+    "Help me add a plugin to my global RDAI config.",
   )
 })
 
@@ -1090,3 +1093,109 @@ async function expectRefreshKeeps(page: Page, name: string, path: string, conten
   await expect(menu).toHaveAttribute("aria-busy", "false")
   await expect(label).toBeVisible()
 }
+
+test("Extensions shows only the agent's bound skills, tools, plugins and local or remote MCP servers", async ({
+  page,
+}) => {
+  await mockStressTimeline(page, {
+    extensions: {
+      tools: [
+        { id: "audit_search", name: "audit_search", description: "Search reports", source: "server" },
+        { id: "read", name: "read", description: "Read files", source: "local" },
+      ],
+      binding: {
+        agent: "audit",
+        skills: [
+          { id: "private:check", name: "check", source: "private" },
+          { id: "local:invoice", name: "invoice", source: "shared" },
+        ],
+        plugins: ["audit-preview", "not-installed"],
+        localMcp: ["local-audit"],
+        mcp: [{ id: "reporting", name: "Reporting service" }],
+      },
+    },
+    mcp: ["local-audit", "unbound-gateway"].map((name) => ({ name, status: { status: "connected" as const } })),
+    plugins: ["audit-preview", "unbound-plugin"].map((id) => ({
+      id,
+      source: { type: "package", target: id },
+      features: {},
+      state: { status: "active" },
+    })),
+    skills: ["check", "invoice", "unbound-skill"].map((name) => ({
+      id: name,
+      name,
+      path: fixture.directory + "/" + name + "/SKILL.md",
+      content: "Example",
+    })),
+  })
+  await page.goto(sessionHref(fixture.targetID))
+  await page.getByRole("button", { name: "Session details", exact: true }).click()
+  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+
+  const open = async (name: string) => {
+    const row = summary.getByRole("button", { name, exact: true })
+    await row.hover()
+    await expect(row).toHaveAttribute("aria-expanded", "true")
+
+    return page.getByRole("group", { name, exact: true })
+  }
+
+  const skills = await open("Skills")
+  await expect(skills.getByText("check", { exact: true })).toBeVisible()
+  await expect(skills.getByText("Agent only", { exact: true })).toBeVisible()
+  await expect(skills.getByText("invoice", { exact: true })).toBeVisible()
+  await expect(skills.getByText("Shared", { exact: true })).toBeVisible()
+  await expect(skills.getByText("unbound-skill")).toHaveCount(0)
+  await expect(skills.getByRole("button", { name: "New skill with RDAI", exact: true })).toBeEnabled()
+  await expect(skills.getByRole("button", { name: "Configuration file", exact: true })).toBeEnabled()
+  const tools = await open("Tools")
+  await expect(tools.getByText("audit_search", { exact: true })).toBeVisible()
+  await expect(tools.getByText("Server", { exact: true })).toBeVisible()
+  await expect(tools.getByText("Local", { exact: true })).toBeVisible()
+  await expect(tools.getByRole("button", { name: "Add", exact: true })).toBeEnabled()
+  const plugins = await open("Plugins")
+  await expect(plugins.getByText("audit-preview", { exact: true })).toBeVisible()
+  await expect(plugins.getByText("not-installed", { exact: true })).toBeVisible()
+  await expect(plugins.getByText("Not loaded", { exact: true })).toBeVisible()
+  await expect(plugins.getByText("unbound-plugin")).toHaveCount(0)
+  await expect(plugins.getByRole("button", { name: "Add a plugin with RDAI", exact: true })).toBeEnabled()
+  await expect(plugins.getByRole("button", { name: "Configuration file", exact: true })).toBeEnabled()
+  const mcp = await open("MCP")
+  await expect(mcp.getByRole("switch", { name: "local-audit", exact: true })).toBeVisible()
+  await expect(mcp.getByText("Reporting service", { exact: true })).toBeVisible()
+  await expect(mcp.getByText("Remote", { exact: true })).toBeVisible()
+  await expect(mcp.getByRole("switch")).toHaveCount(1)
+  await expect(mcp.getByText("unbound-gateway")).toHaveCount(0)
+  await expect(mcp.getByRole("button", { name: "Add a server with RDAI", exact: true })).toBeEnabled()
+  await expect(mcp.getByRole("button", { name: "Manage MCP servers", exact: true })).toBeEnabled()
+  await expect(mcp.getByRole("button", { name: "Configuration file", exact: true })).toBeEnabled()
+})
+
+test("an agent with empty extensions keeps setup actions and can start a tool draft", async ({ page }) => {
+  await mockStressTimeline(page, {
+    extensions: {
+      tools: [],
+      binding: { agent: "finance", skills: [], plugins: [], localMcp: [], mcp: [] },
+    },
+  })
+  await page.goto(sessionHref(fixture.targetID))
+  await page.getByRole("button", { name: "Session details", exact: true }).click()
+  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+
+  for (const [name, empty, action] of [
+    ["MCP", "No MCP servers configured", "Add a server with RDAI"],
+    ["Plugins", "No plugins configured", "Add a plugin with RDAI"],
+    ["Skills", "No skills configured", "New skill with RDAI"],
+    ["Tools", "No tools available", "Add"],
+  ]) {
+    await summary.getByRole("button", { name, exact: true }).hover()
+    const menu = page.getByRole("group", { name, exact: true })
+    await expect(menu.getByText(empty, { exact: true })).toBeVisible()
+    await expect(menu.getByRole("button", { name: action, exact: true })).toBeVisible()
+  }
+
+  const tools = page.getByRole("group", { name: "Tools", exact: true })
+  await tools.getByRole("button", { name: "Add", exact: true }).click()
+  await expect(page).toHaveURL(/\/new-session\?/)
+  await expect(page.locator('[data-component="composer-editor"]')).toContainText("Help me add a tool")
+})

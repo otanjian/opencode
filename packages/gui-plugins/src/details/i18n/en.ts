@@ -20,6 +20,14 @@ export default {
   "plugins.empty": "No plugins configured",
   skills: "Skills",
   "skills.empty": "No skills configured",
+  tools: "Tools",
+  "mcp.remote": "Remote",
+  "plugins.notLoaded": "Not loaded",
+  "skills.shared": "Shared",
+  "skills.agent": "Agent only",
+  "tools.local": "Local",
+  "tools.server": "Server",
+  "tools.empty": "No tools available",
   failed: "Failed",
   retry: "Retry",
   connecting: "Connecting…",
@@ -37,6 +45,8 @@ export default {
   "setup.skills": "New skill with OpenCode",
   "setup.skills.prompt":
     "Help me write a new OpenCode skill in my global config. Ask me what it should teach you, then write its SKILL.md.",
+  "setup.tools.prompt":
+    "Help me add a tool to this agent. Ask me what it should do, then help me set it up with an available plugin or MCP server.",
   loadingChanges: "Loading changes…",
   noChanges: "No changes",
   changesFailed: "Couldn't load changes",

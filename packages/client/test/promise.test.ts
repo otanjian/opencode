@@ -60,6 +60,7 @@ test("exposes every standard HTTP API group", () => {
     "mcp",
     "file",
     "skill",
+    "desktop",
     "persistentPty",
     "media",
     "blob",
@@ -75,6 +76,7 @@ test("exposes every standard HTTP API group", () => {
     "flag",
     "config",
   ])
+  expect(Object.keys(client.experimental.desktop)).toEqual(["extensions"])
   expect(Object.keys(client.experimental.job)).toEqual(["list", "cancel"])
   expect(Object.keys(client.experimental.machine)).toEqual(["list", "add", "remove", "update", "file"])
   expect(Object.keys(client.experimental.session)).toEqual([
