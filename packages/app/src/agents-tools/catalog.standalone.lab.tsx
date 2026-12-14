@@ -101,7 +101,7 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
             {
               id: "abap-create",
               name: "abap-create",
-              description: "创建新 ABAP 对象的完整流程与规范，经 sap-abap MCP 完成生命周期。",
+              description: "创建新 ABAP 对象的完整流程与规范，经 SAP开发舱 MCP 完成生命周期。",
               required: true,
               platform: "posix",
               dependencies: [],
