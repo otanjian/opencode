@@ -1,13 +1,24 @@
 export * as RsmRuntime from "./rsm-runtime.js"
 
-import { RsmLocalTools, type RsmBinding, type RsmIntent } from "@opencode/schema/rsm-runtime"
+import {
+  RsmLocalTools,
+  type RsmBinding,
+  type RsmIntent,
+  type RsmToolCall,
+  type RsmToolReply,
+} from "@opencode/schema/rsm-runtime"
 import { Agent } from "@opencode/schema/agent"
 import { RsmModel } from "@opencode/schema/rsm-model"
 import { Schema } from "effect"
 import { Model } from "@opencode/schema/model"
 
 // A dedicated service is bound once, before it listens or resumes durable work.
-type Bound = { binding: RsmBinding; agent: Agent.Info; authorize: (intent: RsmIntent) => Promise<boolean> }
+type Bound = {
+  binding: RsmBinding
+  agent: Agent.Info
+  authorize: (intent: RsmIntent) => Promise<boolean>
+  call?: (call: RsmToolCall) => Promise<RsmToolReply>
+}
 let runtime: Bound | undefined
 
 /**
@@ -24,14 +35,21 @@ let managed: RsmModel.Managed | undefined
 const mcpPrefix = (server: string) => server.replace(/[^a-zA-Z0-9_-]/g, "_") + "_"
 const boundMcp = (name: string) => (runtime?.binding.mcp ?? []).some((server) => name.startsWith(mcpPrefix(server)))
 
-export function bind(binding: RsmBinding, authorize: Bound["authorize"]) {
+export function bind(binding: RsmBinding, authorize: Bound["authorize"], call?: Bound["call"]) {
   if (runtime) throw new Error("Enterprise service is already bound")
   const agent = Agent.Info.default(Agent.ID.make(binding.id))
-  const tools = [...new Set([...RsmLocalTools, ...Object.keys(binding.tools)])]
+  const tools = [
+    ...new Set([
+      ...RsmLocalTools,
+      ...Object.keys(binding.tools),
+      ...(binding.server_tools ?? []).map((tool) => tool.name),
+    ]),
+  ]
   const mcp = (binding.mcp ?? []).map((server) => mcpPrefix(server) + "*")
   runtime = {
     binding,
     authorize,
+    call,
     agent: {
       ...agent,
       name: Agent.Name.make(binding.name),
@@ -75,6 +93,7 @@ export const allowsTool = (name: string) =>
   RsmLocalTools.some((tool) => tool === name) ||
   boundMcp(name) ||
   Object.hasOwn(runtime.binding.tools, name) ||
+  runtime.binding.server_tools?.some((tool) => tool.name === name) ||
   (name === "skill" && runtime.binding.skills.length > 0)
 
 export function setModel(model: string) {
@@ -93,6 +112,8 @@ export async function requireTool(agent: string, name: string, input?: unknown) 
   if (!runtime) return
   const remote = runtime.binding.tools[name]
   if (runtime.agent.id !== agent) throw new Error("Enterprise agent tool is unavailable")
+  // The server call reauthorizes the fixed manifest and binding in the same request as execution.
+  if (runtime.binding.server_tools?.some((tool) => tool.name === name)) return
   if (RsmLocalTools.some((tool) => tool === name) || boundMcp(name)) {
     // Revalidate the agent's entitlement without treating a local tool as an enterprise catalog resource.
     await requireModel(agent)

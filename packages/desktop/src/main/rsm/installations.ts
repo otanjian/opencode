@@ -7,7 +7,15 @@ import { rsmInstall } from "../storage/schema"
 
 type Scope = Pick<RsmAgentRequest, "origin" | "tenantId" | "userId">
 
-const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(RuntimeManifest))
+// Keep the original workspace and session database when a resource refresh changes the revision.
+const decodeManifest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...RuntimeManifest.fields,
+      workspace_revision: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+  ),
+)
 
 const scopeOf = (scope: Scope) =>
   and(
@@ -35,19 +43,6 @@ export function createAgentInstallations(db: Database) {
         .where(and(scopeOf(scope), isNotNull(rsmInstall.manifest)))
         .all()
     },
-    /** Every manifest this account saved, decoded. A row whose manifest no longer decodes is left out. */
-    manifests(scope: Scope) {
-      return db
-        .select({ manifest: rsmInstall.manifest })
-        .from(rsmInstall)
-        .where(and(scopeOf(scope), isNotNull(rsmInstall.manifest)))
-        .all()
-        .flatMap((row) => {
-          const manifest = Option.getOrUndefined(decodeManifest(row.manifest))
-
-          return manifest ? [manifest] : []
-        })
-    },
     get(scope: Scope, id: string) {
       const row = db
         .select({ revision: rsmInstall.revision, manifest: rsmInstall.manifest })
@@ -57,12 +52,20 @@ export function createAgentInstallations(db: Database) {
 
       if (!row) return
 
-      return { revision: row.revision, manifest: Option.getOrUndefined(decodeManifest(row.manifest)) }
+      const manifest = Option.getOrUndefined(decodeManifest(row.manifest))
+
+      return {
+        revision: row.revision,
+        manifest,
+        workspaceRevision: manifest?.workspace_revision ?? manifest?.manifest_revision,
+      }
     },
     save(scope: Scope, resource: RuntimeManifest) {
       const id = resource.agent_id
       const revision = JSON.stringify([resource.instance_id, resource.manifest_revision])
-      const manifest = JSON.stringify(resource)
+      const current = this.get(scope, id)
+      const workspace = current?.manifest?.instance_id === resource.instance_id ? current.workspaceRevision : undefined
+      const manifest = JSON.stringify({ ...resource, workspace_revision: workspace ?? resource.manifest_revision })
       db.insert(rsmInstall)
         .values({
           origin: scope.origin,

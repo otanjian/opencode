@@ -121,41 +121,28 @@ export type RsmWorkbench =
   | { status: "ready"; agents: readonly RsmWorkbenchAgent[]; installed: readonly string[] }
   | { status: "failed" | "forbidden" | "expired" }
 
-/** One tool an agent's server manifest declares. Only a `local` execution runs on this desktop. */
 export type RsmCatalogTool = {
   readonly id: string
-  readonly required: boolean
-  readonly execution: string
-  readonly compatibility: string
+  readonly name: string
+  readonly description: string
+  readonly explicit: boolean
 }
 
-/** One skill an agent's server manifest declares. */
 export type RsmCatalogSkill = {
   readonly id: string
   readonly name: string
   readonly description: string
-  readonly required: boolean
-  readonly platform: string
-  readonly dependencies: readonly string[]
-  /** Dependencies the manifest itself reports as missing on this platform. */
-  readonly missing: readonly string[]
-  readonly files: number
+  readonly source: "public_builtin" | "shared"
+  readonly state: "synced" | "catalog-only" | "disabled" | "failed"
 }
 
-/** What the server declares for one installed agent, plus the MCP servers this desktop connects for it. */
-export type RsmCatalogAgent = {
-  readonly id: string
-  readonly name: string
-  readonly tools: readonly RsmCatalogTool[]
-  readonly skills: readonly RsmCatalogSkill[]
-  readonly mcp: readonly string[]
-  readonly toolsEnumerated: boolean
-  readonly withheld: readonly string[]
-  readonly invalid: readonly { id: string; code: string }[]
+type CatalogPage<T> = {
+  readonly status: "ready" | "forbidden" | "failed" | "unavailable"
+  readonly items: readonly T[]
 }
 
 export type RsmAgentCatalog =
-  | { status: "ready"; agents: readonly RsmCatalogAgent[] }
+  | { status: "ready"; skills: CatalogPage<RsmCatalogSkill>; tools: CatalogPage<RsmCatalogTool> }
   | { status: "expired" | "forbidden" | "unavailable" | "failed" }
 
 export type RsmAgentRequest = {

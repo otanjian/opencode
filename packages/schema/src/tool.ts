@@ -144,6 +144,29 @@ export interface Result<Output extends ValueSchema<any> | undefined = ValueSchem
   readonly metadata?: Metadata
 }
 
+/** One tool the registry holds, as a listing reports it. */
+export interface Summary extends Schema.Schema.Type<typeof Summary> {}
+export const Summary = Schema.Struct({
+  id: Schema.String.annotate({ description: "The name a call uses, including the tool's namespace." }),
+  name: Schema.String,
+  description: Schema.String,
+  namespace: Schema.optional(Schema.String),
+  source: Schema.optionalKey(Schema.Literals(["local", "server"])),
+}).annotate({ identifier: "Tool.Summary" })
+
+export const Extensions = Schema.Struct({
+  tools: Schema.Array(Summary),
+  binding: Schema.optionalKey(
+    Schema.Struct({
+      agent: Schema.String,
+      skills: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, source: Schema.String })),
+      plugins: Schema.Array(Schema.String),
+      localMcp: Schema.Array(Schema.String),
+      mcp: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    }),
+  ),
+}).annotate({ identifier: "Desktop.Extensions" })
+
 export type Info<
   Input extends ValueSchema<any> = ValueSchema<any>,
   Output extends ValueSchema<any> | undefined = ValueSchema<any> | undefined,

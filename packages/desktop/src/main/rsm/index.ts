@@ -47,8 +47,10 @@ export const layer = Layer.effect(
       },
     })
 
+    const resourceRoot = path.join(app.getPath("userData"), "enterprise")
+
     const runtime = createDesktopRuntime({
-      root: path.join(app.getPath("userData"), "enterprise"),
+      root: resourceRoot,
       home: app.getPath("home"),
       command: async () => (await Effect.runPromise(cli.resolve)).command,
       credential: SidecarCredentials.enterprise,
@@ -82,7 +84,8 @@ export const layer = Layer.effect(
       modelSync: modelSyncEnabled(process.env, undefined, import.meta.env.OPENCODE_RSM_DESKTOP === true),
       modelConfig: runtime.setModelConfig,
       account: runtime.account,
-      catalogMcp: (manifest) => Object.keys(sap.servers(manifest) ?? {}),
+      resourceRoot,
+      invalidate: runtime.invalidate,
       chatSync: chatSyncEnabled(process.env)
         ? createChatSync({
             command: async () => (await Effect.runPromise(cli.resolve)).command,

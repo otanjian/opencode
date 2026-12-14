@@ -353,6 +353,14 @@ export type PermissionSavedID = string
 
 export type CommandInfo = { name: string; description?: string }
 
+export type ToolSummary = {
+  id: string
+  name: string
+  description: string
+  namespace?: string | undefined
+  source?: "local" | "server"
+}
+
 export type RpcOutput = { output?: any }
 
 export type PermissionReply = "once" | "always" | "reject"
@@ -1040,6 +1048,17 @@ export type PermissionSavedInfo = {
   action: string
   resource: string
   time: { created: number; updated: number }
+}
+
+export type DesktopExtensions = {
+  tools: Array<ToolSummary>
+  binding?: {
+    agent: string
+    skills: Array<{ id: string; name: string; source: string }>
+    plugins: Array<string>
+    localMcp: Array<string>
+    mcp: Array<{ id: string; name: string }>
+  }
 }
 
 export type Pty = {
@@ -3010,6 +3029,9 @@ export type ConfigEntry =
           google_ai_plan?: boolean
           browser_stream_tunnel?: boolean
           rich_media?: boolean
+          rsm_desktop?: boolean
+          rsm_model_sync?: boolean
+          rsm_chat_sync?: boolean
           video_generate?:
             | boolean
             | { model?: ConfigModelShort | { providerID: string; model: string; variant?: string } }
@@ -4947,6 +4969,12 @@ export type ExperimentalSkillFileInput = {
 }
 
 export type ExperimentalSkillFileOutput = globalThis.Uint8Array
+
+export type ExperimentalDesktopExtensionsInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalDesktopExtensionsOutput = { location: LocationPublicRef; data: DesktopExtensions }
 
 export type RpcCallInput = {
   readonly rpcID: string

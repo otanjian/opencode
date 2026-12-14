@@ -28,7 +28,6 @@ import {
   type Transport,
   type VersionNegotiationOptions,
 } from "@modelcontextprotocol/client"
-import type { CallToolResult as SdkCallToolResult } from "@modelcontextprotocol/client"
 import { SKILLS_EXTENSION_ID, SkillsClient, SkillVerificationError } from "@modelcontextprotocol/client/ext/skills"
 import type { Skill as SdkSkill, SkillFile as SdkSkillFile } from "@modelcontextprotocol/client/ext/skills"
 import { SkillSchema } from "@modelcontextprotocol/core/ext/skills"
@@ -51,6 +50,7 @@ import { ConfigMCP } from "@opencode/schema/config/mcp"
 import type { Session } from "@opencode/schema/session"
 import { isRecord } from "@opencode/util/record"
 import { codecFor } from "../tool/runtime.js"
+import { toCallToolResult } from "./result.js"
 import { McpStdio } from "./stdio.js"
 import { McpTarget } from "./target.js"
 import { EventStreamRejectedError, EventStreamTerminatedError, reopen } from "./event-stream.js"
@@ -1163,27 +1163,6 @@ function negotiation(protocol: ConfigMCP.Protocol, timeoutMs: number): VersionNe
   // Fail fast on servers that never answer the probe; stdio then falls back in place, HTTP through `negotiate`.
   if (protocol === "auto") return { mode: "auto", probe: { timeoutMs } }
   return { mode: { pin: protocol } }
-}
-
-function toCallToolResult(result: SdkCallToolResult): CallToolResult {
-  return {
-    isError: result.isError === true,
-    structured: result.structuredContent,
-    content: result.content.flatMap((part): CallToolContent[] => {
-      if (part.type === "text") return [{ type: "text", text: part.text }]
-      if (part.type === "image" || part.type === "audio")
-        return [{ type: "media", data: part.data, mimeType: part.mimeType }]
-      if (part.type === "resource_link") return [{ type: "text", text: part.uri }]
-      if (part.type === "resource") {
-        const resource = part.resource
-        if ("text" in resource) return [{ type: "text", text: resource.text }]
-        if ("blob" in resource && resource.mimeType !== undefined)
-          return [{ type: "media", data: resource.blob, mimeType: resource.mimeType, uri: resource.uri }]
-        return [{ type: "text", text: resource.uri }]
-      }
-      return []
-    }),
-  }
 }
 
 // SEP-2243 `x-mcp-header` mirroring, which the SDK applies to tool calls but does not export for other requests.

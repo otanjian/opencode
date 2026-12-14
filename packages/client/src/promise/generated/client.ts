@@ -217,6 +217,8 @@ import type {
   SkillListOutput,
   ExperimentalSkillFileInput,
   ExperimentalSkillFileOutput,
+  ExperimentalDesktopExtensionsInput,
+  ExperimentalDesktopExtensionsOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeInput,
@@ -1506,6 +1508,20 @@ export function make(options: ClientOptions) {
               declaredStatuses: [400, 401, 404, 502],
               empty: false,
               binary: true,
+            },
+            requestOptions,
+          ),
+      },
+      desktop: {
+        extensions: (input?: ExperimentalDesktopExtensionsInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalDesktopExtensionsOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/desktop/extensions`,
+              query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
             },
             requestOptions,
           ),

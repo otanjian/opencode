@@ -2120,6 +2120,36 @@ export interface SkillApi<E = never> {
   readonly list: SkillListOperation<E>
 }
 
+export type ExperimentalDesktopExtensionsInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalDesktopExtensionsOutput = {
+  readonly location: Location.PublicRef
+  readonly data: {
+    readonly tools: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly description: string
+      readonly namespace?: string | undefined
+      readonly source?: "local" | "server"
+    }>
+    readonly binding?: {
+      readonly agent: string
+      readonly skills: ReadonlyArray<{ readonly id: string; readonly name: string; readonly source: string }>
+      readonly plugins: ReadonlyArray<string>
+      readonly localMcp: ReadonlyArray<string>
+      readonly mcp: ReadonlyArray<{ readonly id: string; readonly name: string }>
+    }
+  }
+}
+export type ExperimentalDesktopExtensionsOperation<E = never> = (
+  input?: ExperimentalDesktopExtensionsInput,
+) => Effect.Effect<ExperimentalDesktopExtensionsOutput, E>
+
+export interface ExperimentalDesktopApi<E = never> {
+  readonly extensions: ExperimentalDesktopExtensionsOperation<E>
+}
+
 export type RpcCallInput = {
   readonly rpcID: string
   readonly method: string
@@ -3482,6 +3512,7 @@ export interface AppApi<E = never> {
     readonly integration: ExperimentalIntegrationApi<E>
     readonly mcp: ExperimentalMcpApi<E>
     readonly file: ExperimentalFileApi<E>
+    readonly desktop: ExperimentalDesktopApi<E>
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>
     readonly flag: ExperimentalFlagApi<E>

@@ -1,13 +1,39 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { RuntimeManifest, SkillPackage } from "./client"
 
 const sha = (body: Buffer | string) => "sha256:" + createHash("sha256").update(body).digest("hex")
 
-type Skill = RuntimeManifest["skills"][number]
+type Skill = Pick<
+  RuntimeManifest["skills"][number],
+  "name" | "description" | "resource_id" | "digest" | "resources" | "entrypoint" | "platform" | "authorization_source"
+>
 
-export async function installSkill(root: string, skill: Skill, download: () => Promise<SkillPackage>) {
+type Download = () => Promise<Pick<SkillPackage, "entries" | "resources">>
+
+// Login, a manual install and a second agent can resolve the same public digest concurrently.
+const writes = new Map<string, Promise<void>>()
+
+export async function installSkill(root: string, skill: Skill, download: Download, previous?: string) {
+  const key = path.join(root, skill.digest)
+  const write = (writes.get(key) ?? Promise.resolve()).then(() => install(root, skill, download, previous))
+
+  const done = write.then(
+    () => {},
+    () => {},
+  )
+
+  writes.set(key, done)
+
+  try {
+    return await write
+  } finally {
+    if (writes.get(key) === done) writes.delete(key)
+  }
+}
+
+async function install(root: string, skill: Skill, download: Download, previous?: string) {
   const resources = skill.resources
 
   if (
@@ -34,6 +60,7 @@ export async function installSkill(root: string, skill: Skill, download: () => P
   const installed = {
     name: skill.name,
     resource_id: skill.resource_id,
+    ...(skill.authorization_source && { authorization_source: skill.authorization_source }),
     digest: skill.digest,
     path: path.join(directory, "SKILL.md"),
     description: skill.description,
@@ -41,7 +68,21 @@ export async function installSkill(root: string, skill: Skill, download: () => P
   }
 
   if (await verifyCache(directory, expected)) return installed
-  const pkg = await download()
+  // Only reuse the exact currently authorized content from the same agent's former cache.
+  const old = previous && path.join(previous, skill.digest.slice(7))
+
+  const pkg =
+    old && (await verifyCache(old, expected))
+      ? {
+          resources,
+          entries: await Promise.all(
+            resources.map(async (file) => ({
+              ...file,
+              body_base64: await readFile(path.join(old, file.relative_path), "base64"),
+            })),
+          ),
+        }
+      : await download()
 
   if (pkg.entries.length !== resources.length || pkg.resources.length !== resources.length)
     throw new Error("Incomplete enterprise skill package")
@@ -97,9 +138,15 @@ export async function installSkill(root: string, skill: Skill, download: () => P
       await writeFile(destination, body, { flag: "wx", mode: 0o600 })
     }
 
-    // Only this agent/revision owns the digest cache. Replace a damaged copy after the download is verified.
+    // Replace a damaged copy only after the entire replacement is verified.
     if (!(await verifyCache(directory, expected))) {
-      await rm(directory, { recursive: true, force: true })
+      // An edited or extra file may belong to the user. Keep the damaged copy outside the active packages.
+      if (await lstat(directory).catch(() => undefined)) {
+        const recovery = path.join(root, "..", ".recovery")
+        await mkdir(recovery, { recursive: true, mode: 0o700 })
+        await rename(directory, path.join(recovery, randomUUID()))
+      }
+
       await rename(staging, directory)
     }
 

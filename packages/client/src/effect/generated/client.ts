@@ -217,6 +217,8 @@ import type {
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  ExperimentalDesktopExtensionsInput,
+  ExperimentalDesktopExtensionsOutput,
   RpcCallInput,
   RpcCallOutput,
   EventSubscribeInput,
@@ -1527,6 +1529,16 @@ const EndpointSkillList = (raw: RawClient["server.skill"]) => (input?: SkillList
 
 const adaptGroupSkill = (raw: RawClient["server.skill"]) => ({ list: EndpointSkillList(raw) })
 
+const EndpointExperimentalDesktopExtensions =
+  (raw: RawClient["server.desktop"]) => (input?: ExperimentalDesktopExtensionsInput) =>
+    preserveEffect<ExperimentalDesktopExtensionsOutput>()(
+      raw["desktop.extensions"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupExperimentalDesktop = (raw: RawClient["server.desktop"]) => ({
+  extensions: EndpointExperimentalDesktopExtensions(raw),
+})
+
 const EndpointRpcCall = (raw: RawClient["server.rpc"]) => (input: RpcCallInput) =>
   preserveEffect<RpcCallOutput>()(
     raw["rpc.call"]({
@@ -2411,6 +2423,7 @@ const adaptClient = (raw: RawClient) => {
       integration: adaptGroupExperimentalIntegration(raw["server.integration"]),
       mcp: adaptGroupExperimentalMcp(raw["server.mcp"]),
       file: adaptGroupExperimentalFile(raw["server.fs"]),
+      desktop: adaptGroupExperimentalDesktop(raw["server.desktop"]),
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),
       flag: adaptGroupExperimentalFlag(raw["server.flag"]),

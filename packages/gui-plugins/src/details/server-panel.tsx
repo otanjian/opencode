@@ -1,4 +1,4 @@
-import type { PluginInfo } from "@opencode/client"
+import type { DesktopExtensions, PluginInfo } from "@opencode/client"
 import { Button } from "@opencode/ui/button"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { ErrorDetails } from "@opencode/ui/error-details"
@@ -73,9 +73,13 @@ import {
 // Skills lead: they are what a user reaches for casually, while MCP and plugin rows mostly change rarely.
 const services = [
   { type: "skills", icon: "post-skill", label: "skills" },
+  { type: "tools", icon: "terminal", label: "tools" },
   { type: "mcp", icon: "mcp", label: "mcp" },
   { type: "plugins", icon: "cube", label: "plugins" },
 ] as const satisfies readonly { type: Service; icon: string; label: string }[]
+
+/** A service whose entries live in the configuration file, which the tools registry's do not. */
+type ConfiguredService = Exclude<Service, "tools">
 
 type ServiceProps = {
   session: MountedSession
@@ -154,10 +158,60 @@ function ServiceMenu(props: ServiceProps & { mobile?: boolean; name: string; mcp
     overflow: Partial<Record<Service, boolean>>
   }>({ heights: {}, overflow: {} })
 
+  const extensions = useServiceLoad(props, {
+    cached: () => undefined,
+    retain: false,
+    task: async (signal) => {
+      const result = await props.session.server.client.experimental.desktop.extensions(
+        { location: { directory: props.directory } },
+        { signal },
+      )
+
+      return result.data
+    },
+  })
+
+  const binding = () => extensions.view().value?.binding
+  createKeyed(
+    () => props.session.server.data,
+    (data) => {
+      for (const event of ["plugin.updated", "skill.updated", "mcp.status.changed"] as const)
+        onCleanup(
+          data.on(event, (item) => {
+            if (item.location?.directory === props.directory) extensions.invalidate()
+          }),
+        )
+    },
+  )
+
+  // Wait for the server's binding before showing any local inventory.
+  const scoped = (source: ServiceSource): ServiceSource => {
+    const pending = () =>
+      extensions.view().status === "loading" ||
+      (extensions.view().status === "error" && props.session.server.id.startsWith("rsm:"))
+
+    return {
+      get view() {
+        return pending() ? extensions.view() : source.view
+      },
+      get count() {
+        return pending() ? 0 : source.count
+      },
+      get failed() {
+        return !pending() && source.failed
+      },
+      retry: () => (pending() ? extensions.retry() : source.retry()),
+      refresh: source.refresh,
+      Body: source.Body,
+      Footer: source.Footer,
+    }
+  }
+
   const sources: Record<Service, ServiceSource> = {
-    mcp: useMcp(props, props.mcp, () => dispatch({ type: "close", focusRow: false })),
-    plugins: usePlugins(props),
-    skills: useSkills(props),
+    mcp: scoped(useMcp(props, props.mcp, () => dispatch({ type: "close", focusRow: false }), binding)),
+    plugins: scoped(usePlugins(props, binding)),
+    skills: scoped(useSkills(props, binding)),
+    tools: useTools(props, extensions),
   }
 
   // Memos, so a pointer aiming across rows, which replaces the state on each new target, rewrites nothing on screen.
@@ -413,7 +467,7 @@ function ServiceMenu(props: ServiceProps & { mobile?: boolean; name: string; mcp
                   <ServiceBody source={source}>
                     <source.Body />
                   </ServiceBody>
-                  <ServiceFooter source={source} />
+                  <source.Footer />
                 </div>
               ))
 
@@ -544,7 +598,7 @@ function ServiceMenu(props: ServiceProps & { mobile?: boolean; name: string; mcp
                         </ServiceBody>
                       </div>
                     </MenuScroll>
-                    <ServiceFooter source={source} />
+                    <source.Footer />
                   </div>
                 )
               }}
@@ -556,7 +610,9 @@ function ServiceMenu(props: ServiceProps & { mobile?: boolean; name: string; mcp
   )
 }
 
-function useMcp(props: ServiceProps, controllers: McpControllers, close: () => void): ServiceSource {
+type Binding = Accessor<DesktopExtensions["binding"]>
+
+function useMcp(props: ServiceProps, controllers: McpControllers, close: () => void, binding: Binding): ServiceSource {
   const ctx = usePlugin()
   const data = () => props.session.server.data
   const mcp = useMcpController(controllers, props.session.server, props.directory)
@@ -578,14 +634,22 @@ function useMcp(props: ServiceProps, controllers: McpControllers, close: () => v
     },
   })
 
-  const servers = createMemo(() => (list() ?? []).toSorted((a, b) => a.name.localeCompare(b.name)))
+  const servers = createMemo(() => {
+    const local = binding()?.localMcp
+
+    return (list() ?? [])
+      .filter((server) => !local || local.includes(server.name))
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+  })
+
+  const remote = () => binding()?.mcp ?? []
 
   return {
     get view() {
       return load.view()
     },
     get count() {
-      return servers().length
+      return servers().length + remote().length
     },
     get failed() {
       return servers().some((server) => server.status.status === "failed")
@@ -593,7 +657,16 @@ function useMcp(props: ServiceProps, controllers: McpControllers, close: () => v
     refresh: load.refresh,
     retry: load.retry,
     Body: () => (
-      <Show when={servers().length} fallback={<ServiceEmpty title={ctx.t("mcp.empty")} />}>
+      <Show when={servers().length + remote().length} fallback={<ServiceEmpty title={ctx.t("mcp.empty")} />}>
+        <For each={remote()}>
+          {(server) => (
+            <div class="session-service-row">
+              <Icon name="mcp" class="shrink-0 text-v2-icon-icon-muted" />
+              <TruncatedText text={server.name || server.id} class="session-summary-label" />
+              <span class="shrink-0 text-v2-text-text-muted">{ctx.t("mcp.remote")}</span>
+            </div>
+          )}
+        </For>
         <Index each={servers()}>
           {(server) => {
             const enabled = () => server().status.status !== "disabled"
@@ -694,10 +767,8 @@ function useMcp(props: ServiceProps, controllers: McpControllers, close: () => v
       </Show>
     ),
     Footer: () => (
-      <Show when={servers().length} fallback={<ServiceEmptyFooter owner={props} service="mcp" />}>
-        <div class="session-service-footer">
-          <span class="session-service-config-separator" role="separator" />
-          <ServiceConfigLink owner={props} service="mcp" />
+      <ServiceActions owner={props} service="mcp">
+        <Show when={servers().length}>
           <button
             type="button"
             class="session-service-config"
@@ -709,20 +780,23 @@ function useMcp(props: ServiceProps, controllers: McpControllers, close: () => v
             <Icon name="mcp" class="shrink-0 text-v2-icon-icon-muted" />
             <span class="min-w-0 truncate">{ctx.t("mcp.manage")}</span>
           </button>
-        </div>
-      </Show>
+        </Show>
+      </ServiceActions>
     ),
   }
 }
 
 type CatalogItem = {
   readonly name: string
+  readonly label?: string
   readonly status: string | undefined
   readonly error: string | undefined
   readonly path: string | undefined
 }
 
-function usePlugins(props: ServiceProps): ServiceSource {
+function usePlugins(props: ServiceProps, binding: Binding): ServiceSource {
+  const ctx = usePlugin()
+
   const load = useServiceLoad(props, {
     cached: () => undefined,
     // Only the machine holds the list, so a new data store keeps it on show while it loads again.
@@ -734,22 +808,34 @@ function usePlugins(props: ServiceProps): ServiceSource {
       )
 
       return result.data
-        .filter((plugin) => plugin.source.type !== "builtin")
-        .map(
-          (plugin): CatalogItem => ({
-            name: pluginLabel(plugin),
-            status: plugin.state.status,
-            error: plugin.state.status === "failed" ? plugin.state.error : undefined,
-            path: undefined,
-          }),
-        )
     },
   })
 
-  return useCatalog(props, "plugins", load, () => load.view().value ?? [])
+  return useCatalog(props, "plugins", load, () => {
+    const plugins = load.view().value ?? []
+    const declared = binding()?.plugins
+
+    const item = (plugin: PluginInfo): CatalogItem => ({
+      name: pluginLabel(plugin),
+      status: plugin.state.status,
+      error: plugin.state.status === "failed" ? plugin.state.error : undefined,
+      path: undefined,
+    })
+
+    if (!declared) return plugins.filter((plugin) => plugin.source.type !== "builtin").map(item)
+
+    return declared.map((id) => {
+      const plugin = plugins.find((entry) => entry.id === id)
+
+      return plugin
+        ? item(plugin)
+        : { name: id, label: ctx.t("plugins.notLoaded"), status: undefined, error: undefined, path: undefined }
+    })
+  })
 }
 
-function useSkills(props: ServiceProps): ServiceSource {
+function useSkills(props: ServiceProps, binding: Binding): ServiceSource {
+  const ctx = usePlugin()
   const data = () => props.session.server.data
   const list = () => data().location.skill.list({ directory: props.directory })
 
@@ -768,11 +854,61 @@ function useSkills(props: ServiceProps): ServiceSource {
     },
   })
 
-  return useCatalog(props, "skills", load, () =>
-    (list() ?? []).map(
-      (skill): CatalogItem => ({ name: skill.name, status: undefined, error: undefined, path: skill.path }),
+  return useCatalog(props, "skills", load, () => {
+    const skills = list() ?? []
+    const selected = binding()?.skills
+
+    if (!selected)
+      return skills.map((skill) => ({ name: skill.name, status: undefined, error: undefined, path: skill.path }))
+
+    return selected.map((skill) => ({
+      name: skill.name,
+      status: undefined,
+      error: undefined,
+      path: skills.find((entry) => entry.name === skill.name)?.path,
+      label: ctx.t(skill.source === "shared" || skill.source === "public_builtin" ? "skills.shared" : "skills.agent"),
+    }))
+  })
+}
+
+function useTools(props: ServiceProps, load: ServiceLoad<DesktopExtensions>): ServiceSource {
+  const ctx = usePlugin()
+  const tools = () => load.view().value?.tools ?? []
+
+  return {
+    get view() {
+      return load.view()
+    },
+    refresh: load.refresh,
+    retry: load.retry,
+    get count() {
+      return tools().length
+    },
+    get failed() {
+      return false
+    },
+    Body: () => (
+      <Show when={tools().length} fallback={<ServiceEmpty title={ctx.t("tools.empty")} />}>
+        <For each={tools()}>
+          {(tool) => (
+            <div class="session-service-row">
+              <Icon name="terminal" class="shrink-0 text-v2-icon-icon-muted" />
+              <TruncatedText text={tool.id} class="session-summary-label" />
+              <Show when={tool.source}>
+                {(source) => (
+                  <span class="shrink-0 text-v2-text-text-muted">
+                    {ctx.t(source() === "server" ? "tools.server" : "tools.local")}
+                  </span>
+                )}
+              </Show>
+            </div>
+          )}
+        </For>
+      </Show>
     ),
-  )
+    // A tool comes from the agent's own definition or a plugin, so there is no configuration file to open for it.
+    Footer: () => <ServiceActions owner={props} service="tools" />,
+  }
 }
 
 function useCatalog(
@@ -828,6 +964,9 @@ function useCatalog(
                     )}
                   </Show>
                   <TruncatedText text={item.name} class="session-summary-label" />
+                  <Show when={item.label}>
+                    {(label) => <span class="shrink-0 text-v2-text-text-muted">{label()}</span>}
+                  </Show>
                 </div>
               }
             >
@@ -842,6 +981,9 @@ function useCatalog(
                 >
                   <Icon name="file-document" class="shrink-0 text-v2-icon-icon-muted" />
                   <TruncatedText text={item.name} class="session-summary-label" />
+                  <Show when={item.label}>
+                    {(label) => <span class="shrink-0 text-v2-text-text-muted">{label()}</span>}
+                  </Show>
                 </button>
               )}
             </Show>
@@ -849,17 +991,7 @@ function useCatalog(
         </For>
       </Show>
     ),
-    Footer: () => (
-      <Show when={list().length} fallback={<ServiceEmptyFooter owner={props} service={service} />}>
-        <div class="session-service-footer">
-          <span class="session-service-config-separator" role="separator" />
-          <Show when={service === "skills"}>
-            <ServiceSetup owner={props} service={service} />
-          </Show>
-          <ServiceConfigLink owner={props} service={service} />
-        </div>
-      </Show>
-    ),
+    Footer: () => <ServiceActions owner={props} service={service} />,
   }
 }
 
@@ -927,16 +1059,18 @@ function ServiceBody(props: { source: ServiceSource; children: JSX.Element }) {
   )
 }
 
-// Shown once the list is, as ServiceBody shows it.
-function ServiceFooter(props: { source: ServiceSource }) {
+function ServiceActions(props: { owner: ServiceProps; service: Service; children?: JSX.Element }) {
   return (
-    <Show when={props.source.view.status === "ready"}>
-      <props.source.Footer />
-    </Show>
+    <div class="session-service-footer">
+      <span class="session-service-config-separator" role="separator" />
+      <ServiceSetup owner={props.owner} service={props.service} />
+      {props.service !== "tools" && <ServiceConfigLink owner={props.owner} service={props.service} />}
+      {props.children}
+    </div>
   )
 }
 
-function ServiceConfigLink(props: { owner: ServiceProps; service: Service }) {
+function ServiceConfigLink(props: { owner: ServiceProps; service: ConfiguredService }) {
   const ctx = usePlugin()
   const system = ctx.system
   const local = () => props.owner.session.server.local
@@ -1021,7 +1155,9 @@ function ServiceSetup(props: { owner: ServiceProps; service: Service }) {
   return (
     <button type="button" class="session-service-config" disabled={action.view().disabled} onClick={action.activate}>
       <Icon name="plus" class="shrink-0 text-v2-icon-icon-muted" />
-      <span class="session-summary-label">{ctx.t(`setup.${props.service}`)}</span>
+      <span class="session-summary-label">
+        {ctx.t(props.service === "tools" ? "ui.common.add" : `setup.${props.service}`)}
+      </span>
     </button>
   )
 }
@@ -1184,16 +1320,6 @@ function ServiceEmpty(props: { title: string }) {
   return (
     <div class="session-service-empty">
       <strong>{props.title}</strong>
-    </div>
-  )
-}
-
-function ServiceEmptyFooter(props: { owner: ServiceProps; service: Service }) {
-  return (
-    <div class="session-service-footer">
-      <span class="session-service-config-separator" role="separator" />
-      <ServiceSetup owner={props.owner} service={props.service} />
-      <ServiceConfigLink owner={props.owner} service={props.service} />
     </div>
   )
 }

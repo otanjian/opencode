@@ -1,7 +1,7 @@
 /** How long a pointer may rest inside the safe triangle before the row under it takes over. */
 export const AIM_TIMEOUT_MS = 100
 
-export type Service = "mcp" | "plugins" | "skills"
+export type Service = "mcp" | "plugins" | "skills" | "tools"
 
 /** Where the trigger row sits in the flyout's containing block, and the room around it in the viewport. */
 export type FlyoutAnchor = { readonly row: number; readonly above: number; readonly below: number }

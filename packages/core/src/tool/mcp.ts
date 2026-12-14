@@ -162,7 +162,7 @@ export const layer = Layer.effect(
 )
 
 // Only media the read tool also accepts is sent inline; other types would fail request lowering on every later turn.
-const toContent = Effect.fnUntraced(function* (part: Mcp.ToolResultContent, toolOutput: ToolOutput.Interface) {
+export const toContent = Effect.fnUntraced(function* (part: Mcp.ToolResultContent, toolOutput: ToolOutput.Interface) {
   if (part.type === "text") return { type: "text" as const, text: part.text }
   const mime = Mime.essence(part.mimeType)
   if (ReadToolFileSystem.MEDIA_MIMES.has(mime))
