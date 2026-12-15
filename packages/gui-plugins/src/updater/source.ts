@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
+import type { Certificate } from "electron"
 import { Option, Schema } from "effect"
-import { releaseRoot, updateTag, updateURL, updateVersion } from "@opencode/util/desktop-update"
+import { releaseFingerprint, releaseRoot, updateTag, updateURL, updateVersion } from "@opencode/util/desktop-update"
 
 const Config = Schema.fromJsonString(
   Schema.Struct({
@@ -66,6 +67,23 @@ export function selectUpdate(feed: Feed, info: { version: string; files: readonl
   if (!file) throw new Error(`No RDAI update for ${cpu}`)
 
   return file
+}
+
+// Only the pinned, in-date IP certificate can resolve Chromium's ERR_CERT_AUTHORITY_INVALID.
+export function trustReleaseCertificate(
+  hostname: string,
+  errorCode: number,
+  certificate: Pick<Certificate, "fingerprint" | "validStart" | "validExpiry">,
+) {
+  const now = Date.now() / 1000
+
+  return (
+    errorCode === -202 &&
+    hostname === new URL(releaseRoot).hostname &&
+    certificate.fingerprint === releaseFingerprint &&
+    certificate.validStart <= now &&
+    now < certificate.validExpiry
+  )
 }
 
 // electron-updater follows redirects. Enforce the same boundary on every request in its private session.

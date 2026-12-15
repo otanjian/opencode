@@ -1,6 +1,10 @@
 # RDAI Desktop 一期在线更新
 
-一期的安装包和更新清单都放在 [Gitea 测试发布仓库](https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases)。下面的命令从源码仓库根目录执行。构建、上传版本、启用通道是三个独立操作。所有 Gitea 写操作都只针对该测试仓库的预发布，不会发布到线上下载页。
+安装包和更新清单都放在 [183 上的 Gitea 发布仓库](https://183.251.94.94:2223/Gitea/rsmai/desktop-download-tests/releases)。下面的命令从源码仓库根目录执行。构建、上传版本、启用通道是三个独立操作。发布脚本仅写入该仓库的预发布，不会发布到线上下载页。
+
+本次迁移保留旧站。已安装的旧版仍按原地址检查更新，需要安装使用新地址构建的版本才能切换。企业登录地址不变。新站使用独立的 Gitea 凭据，`--git` 会按新 IP 和端口读取凭据。
+
+新站的 HTTPS 证书为自签名证书，有效期至 2027 年 11 月 6 日。发布脚本使用 [服务器公钥证书](script/gitea-183.pem)，桌面端仅在更新会话中核对服务器地址、证书指纹和有效期。更换证书前，先通过可信渠道核对新证书，同时更新该文件和 [releaseFingerprint](../util/src/desktop-update.ts)。请提前安排客户端过渡，避免仍使用旧指纹的版本中断更新。不要关闭 TLS 校验。
 
 ## 发版时先看这里
 
@@ -99,8 +103,8 @@ bun run desktop:release --version 0.0.5-beta.1 --target darwin-arm64 --notes rel
 例如 Windows 从 `0.0.3` 切换到 `0.0.4` 后要暂停推送，在对应通道的 Gitea Release 内将 `latest.yml` 改名为 `paused-0.0.4-latest.yml`，再将 `prior-0.0.3-latest.yml` 改为 `latest.yml`。不要删除旧版本的二进制和索引。`--activate` 只允许向更高版本切换。以下只读命令可核对稳定通道当前清单，用于发布前和恢复后检查。通道尚未建立时会返回 404。
 
 ```sh
-curl -fsS https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/latest.yml
-curl -fsS https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/latest-mac.yml
+curl --cacert packages/desktop/script/gitea-183.pem -fsS https://183.251.94.94:2223/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/latest.yml
+curl --cacert packages/desktop/script/gitea-183.pem -fsS https://183.251.94.94:2223/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/latest-mac.yml
 ```
 
 立即重启和退出安装都会检查活动任务，要求各窗口保存，刷新延迟写入，然后创建 SQLite 一致性快照。任务忙、状态无法确认、窗口无响应或备份失败时，完成任务或解决存储问题后重试。首次覆盖安装在桌面库迁移前也会进行备份。首启检查成功后保留最近两套快照。项目目录不参与替换。

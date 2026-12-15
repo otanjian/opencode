@@ -2,7 +2,7 @@
 import path from "node:path"
 import { parseArgs } from "node:util"
 import { Schema } from "effect"
-import { releaseRoot, updateVersion } from "@opencode/util/desktop-update"
+import { releaseRepo, releaseRoot, releaseServer, updateVersion } from "@opencode/util/desktop-update"
 import { checkPromotion, releasePlan } from "./release-assets"
 
 const { values } = parseArgs({
@@ -57,7 +57,9 @@ console.log(
 
 if (!values.upload && !values.activate && !values.verify) process.exit(0)
 
-const api = "https://rd.rsmxm.com.cn/Gitea/api/v1/repos/rsmai/desktop-download-tests/releases"
+const api = `${releaseServer}/api/v1/repos/${releaseRepo}/releases`
+
+const tls = { ca: await Bun.file(path.join(import.meta.dir, "gitea-183.pem")).text() }
 
 const Asset = Schema.Struct({ id: Schema.Int, name: Schema.String, size: Schema.Int })
 
@@ -83,7 +85,7 @@ const auth = values.verify ? undefined : authorization()
 function authorization() {
   if (values.git) {
     const git = Bun.spawnSync(["git", "credential", "fill"], {
-      stdin: Buffer.from("url=https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests.git\n\n"),
+      stdin: Buffer.from(`url=${releaseServer}/${releaseRepo}.git\n\n`),
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
     })
 
@@ -115,6 +117,7 @@ async function request(suffix: string, method = "GET", data?: RequestData) {
   if (data && !(data instanceof FormData)) headers.set("Content-Type", "application/json")
 
   const response = await fetch(api + suffix, {
+    tls,
     method,
     headers,
     redirect: "error",
@@ -178,6 +181,7 @@ async function verify(url: string, file: Bun.BunFile) {
   const size = range ? Math.min(65536, file.size) : file.size
 
   const response = await fetch(url, {
+    tls,
     redirect: "error",
     signal: AbortSignal.timeout(60_000),
     headers: range ? { Range: `bytes=0-${size - 1}` } : undefined,
@@ -230,7 +234,7 @@ if (values.activate && values.from) {
   }
 
   if (latest && !feed.draft) {
-    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) })
+    const response = await fetch(url, { tls, redirect: "error", signal: AbortSignal.timeout(30_000) })
 
     if (!response.ok) throw new Error("Cannot verify current feed")
     const current = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))(await response.json())

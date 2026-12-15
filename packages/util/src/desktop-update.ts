@@ -1,5 +1,9 @@
+export const releaseServer = "https://183.251.94.94:2223/Gitea"
+export const releaseRepo = "rsmai/desktop-download-tests"
+export const releaseFingerprint = "sha256/+3qzVhj72arjM7bPFywIP7eArVLbmIPOQ88Stl1ZFgY="
+
 // The channel lives in the release tag. electron-updater requests latest*.yml for every channel.
-export const releaseRoot = "https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download"
+export const releaseRoot = `${releaseServer}/${releaseRepo}/releases/download`
 
 export function updateTag(channel: string, tag: string) {
   const prefix = channel === "prod" ? "stable" : channel

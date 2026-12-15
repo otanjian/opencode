@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { updateURL } from "@opencode/util/desktop-update"
-import { allowedRequest, selectUpdate, updateFeed, verifyDownload } from "./source"
+import { releaseFingerprint, updateURL } from "@opencode/util/desktop-update"
+import { allowedRequest, selectUpdate, trustReleaseCertificate, updateFeed, verifyDownload } from "./source"
 
 const config = {
   provider: "generic",
-  url: "https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/",
+  url: "https://183.251.94.94:2223/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/",
   useMultipleRangeRequest: false,
   updaterCacheDirName: "rdai-desktop-prod-updater",
 }
@@ -21,10 +21,22 @@ test("limits requests and redirects to the configured feed and selected artifact
   expect(allowed(current + ".blockmap")).toBe(true)
   expect(allowed(file.url)).toBe(true)
   expect(allowed(file.url + ".blockmap")).toBe(true)
-  expect(allowed(file.url.replace("rd.rsmxm.com.cn", "example.com"))).toBe(false)
+  expect(allowed(file.url.replace("183.251.94.94", "example.com"))).toBe(false)
+  expect(allowed(file.url.replace(":2223", ":2224"))).toBe(false)
   expect(allowed(current)).toBe(false)
   expect(allowed(file.url.replace("arm64", "x64"))).toBe(false)
   expect(allowed(feed.manifest.replace("stable", "beta"))).toBe(false)
+})
+
+test("only trusts the current release certificate for an unknown issuer on the release host", () => {
+  const host = "183.251.94.94"
+  const cert = { fingerprint: releaseFingerprint, validStart: 0, validExpiry: Number.MAX_SAFE_INTEGER }
+  expect(trustReleaseCertificate(host, -202, cert)).toBe(true)
+  expect(trustReleaseCertificate("example.com", -202, cert)).toBe(false)
+  expect(trustReleaseCertificate(host, -200, cert)).toBe(false)
+  expect(trustReleaseCertificate(host, -202, { ...cert, fingerprint: "sha256/other" })).toBe(false)
+  expect(trustReleaseCertificate(host, -202, { ...cert, validExpiry: 1 })).toBe(false)
+  expect(trustReleaseCertificate(host, -202, { ...cert, validStart: cert.validExpiry })).toBe(false)
 })
 
 test("disables malformed sources, unsigned Windows configuration and crossed channels", () => {
