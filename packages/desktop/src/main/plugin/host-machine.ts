@@ -1,4 +1,5 @@
 import type { BuiltinCatalog } from "@opencode/plugin/gui/builtin"
+import { brandPluginCopy } from "@opencode/app/i18n/desktop-native"
 import type { Messages } from "@opencode/plugin/gui/main"
 import { Predicate } from "effect"
 
@@ -386,7 +387,7 @@ function transitionCatalogs<Listing, Owner>(
           catalogs: put(state.catalogs, event.owner, {
             status: "loading",
             catalog: event.catalog,
-            messages: event.catalog?.en ?? {},
+            messages: brandPluginCopy(event.catalog?.en ?? {}),
             attempt,
             ready: event.reply,
           }),
@@ -428,7 +429,7 @@ function transitionCatalogs<Listing, Owner>(
             catalogs: put(state.catalogs, event.owner, {
               status: "ready",
               catalog: entry.catalog,
-              messages: event.type === "catalog.loaded" ? { ...english, ...event.messages } : english,
+              messages: brandPluginCopy(event.type === "catalog.loaded" ? { ...english, ...event.messages } : english),
             }),
           },
           commands: [{ type: "cancel-catalog-timer", owner: event.owner }, ...waiting<Listing, Owner>(entry)],
@@ -483,11 +484,11 @@ function catalogSource(catalog: BuiltinCatalog | undefined, locale: string): Cat
   const english = catalog?.en ?? {}
   const source = locale === "en" ? undefined : catalog?.[locale]
 
-  if (!source) return { kind: "sync", messages: english }
+  if (!source) return { kind: "sync", messages: brandPluginCopy(english) }
 
   if (Predicate.isFunction(source)) return { kind: "async", load: source }
 
-  return { kind: "sync", messages: { ...english, ...source } }
+  return { kind: "sync", messages: brandPluginCopy({ ...english, ...source }) }
 }
 
 function loadCatalog<Listing, Owner>(

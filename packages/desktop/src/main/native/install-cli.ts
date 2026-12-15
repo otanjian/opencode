@@ -61,7 +61,8 @@ export const createCliInstaller = Effect.fn("CliInstaller.make")(function* (desk
           outcome.ok
             ? {
                 type: "info",
-                message: nativeT("desktop.cli.installed.message", { path: outcome.path }),
+                message: nativeT("desktop.cli.installed.title"),
+                detail: nativeT("desktop.cli.installed.message", { path: outcome.path }),
                 title: nativeT("desktop.cli.installed.title"),
               }
             : {

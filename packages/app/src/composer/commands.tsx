@@ -132,14 +132,18 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
           viewCommand({
             id: "usage.view",
             title: language.t("command.usage.view"),
-            description: language.t("command.usage.view.description"),
+            description: language.t(
+              platform.platform === "desktop" ? "usage.footer.details" : "command.usage.view.description",
+            ),
             slash: "usage",
             onSelect: () => void viewUsage(),
           }),
           providerCommand({
             id: "provider.connect",
             title: language.t("command.provider.connect"),
-            description: language.t("command.provider.connect.description"),
+            description: language.t(
+              platform.platform === "desktop" ? "dialog.provider.description" : "command.provider.connect.description",
+            ),
             slash: "connect",
             onSelect: connectProvider,
           }),

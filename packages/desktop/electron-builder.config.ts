@@ -9,6 +9,7 @@ import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
 import { CLI_BINARIES, getCurrentCli, nodePtyPackage } from "./script/utils"
 import { updateConfig } from "./script/update-config"
 import { previewBinding, verifyPreviewBinding } from "./script/preview-binding"
+import { engineFiles } from "./src/shared/engine-files"
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
 
@@ -63,6 +64,7 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
   const identity = brandChannel(channel)
   const appId = identity.appID
   const target = getCurrentCli()
+  const files = engineFiles(target.os)
   const binding = previewBinding(target.os, target.cpu)
   const update = updateConfig(channel, target.os, process.env)
   const desktopName = `${appId}.desktop`
@@ -70,7 +72,14 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
 
   if (process.env.OPENCODE_VERSION) extraMetadata.version = process.env.OPENCODE_VERSION
 
-  if (update) extraMetadata.name = update.name
+  // NSIS uses the author for Publisher and the homepage for four uninstall links.
+  // Clear both inherited contacts on these targets. Linux FPM still requires its package metadata.
+  if (target.os !== "linux") {
+    extraMetadata.name = update?.name ?? `rdai-desktop-${channel}`
+    extraMetadata.description = identity.displayName
+    extraMetadata.author = { name: Brand.name, email: null }
+    extraMetadata.homepage = null
+  }
 
   return {
     artifactName: artifactName(channel),
@@ -93,6 +102,9 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
       "out/**/*",
       "resources/**/*",
       "!resources/opencode-cli*",
+      "!resources/RDAI-Engine*",
+      "!resources/RDAI-PTY*",
+      `!resources/${files.identity}`,
       `!**/node_modules/@yuuang/ffi-rs-!(${binding}){,/**/*}`,
       // Keep only the target platform's node-pty prebuild when cross-packaging with --cpu=*.
       ...CLI_BINARIES.filter((item) => item.os !== target.os || item.cpu !== target.cpu).map(
@@ -118,7 +130,7 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
       {
         from: "resources/",
         to: "",
-        filter: [target.os === "win32" ? "opencode-cli.exe" : "opencode-cli", "opencode-cli.version"],
+        filter: [files.engine, files.version, files.pty, files.identity],
       },
     ],
     // Electron stores cookies in plain text by default. The browser pane keeps sign-ins, so encrypt them with the OS
@@ -147,15 +159,15 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
       if (arch !== target.cpu) throw new Error(`Packaging ${arch} Electron with the ${target.target} CLI`)
       const resources = context.packager.getResourcesDir(context.appOutDir)
       await verifyPreviewBinding(resources, context.electronPlatformName, arch)
-      const cli = path.join(resources, context.electronPlatformName === "win32" ? "opencode-cli.exe" : "opencode-cli")
 
-      const file = await stat(cli)
+      for (const name of [files.engine, files.pty, files.version, files.identity]) {
+        const file = path.join(resources, name)
+        const info = await stat(file)
 
-      if (!file.isFile() || file.size === 0) throw new Error(`Bundled CLI must be a non-empty file: ${cli}`)
-      await NativeArch.verify(cli, arch)
-      const version = path.join(path.dirname(cli), "opencode-cli.version")
+        if (!info.isFile() || info.size === 0) throw new Error(`Empty desktop resource: ${file}`)
 
-      if ((await stat(version)).size === 0) throw new Error(`Bundled CLI version must be a non-empty file: ${version}`)
+        if (name === files.engine || name === files.pty) await NativeArch.verify(file, arch)
+      }
 
       // With an Icon Composer mac.icon, electron-builder bundles the ICNS that actool generates as the pre-macOS 26
       // fallback. That one tops out at 256px and draws a light ring around the squircle, so ship ours instead.

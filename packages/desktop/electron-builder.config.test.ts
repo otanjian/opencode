@@ -110,7 +110,13 @@ test.each([
     const config = load(row.channel, row.target)
     expect(config.productName).toBe(row.name)
     expect(config.appId).toBe(channels.find((c) => c.channel === row.channel)?.appId)
-    expect(config.extraMetadata).toMatchObject({ name: `rdai-desktop-${row.channel}`, version: row.version })
+    expect(config.extraMetadata).toMatchObject({
+      name: `rdai-desktop-${row.channel}`,
+      version: row.version,
+      description: row.name,
+      author: { name: "RDAI", email: null },
+      homepage: null,
+    })
     expect(config.publish).toEqual({
       provider: "generic",
       url: `https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download/${row.feed}/`,
@@ -188,15 +194,28 @@ test("shared packaging defaults", async () => {
   expect(config.nsis?.include).toBe(include)
   expect(await Bun.file(include).exists()).toBe(true)
   expect(config.files).toContain("!resources/opencode-cli*")
+  expect(config.files).toContain("!resources/RDAI-Engine*")
+  expect(config.files).toContain("!resources/RDAI-PTY*")
 })
 
-test.each(CLI_BINARIES)("ships only the selected CLI for $target", ({ target, os }) => {
+test.each(CLI_BINARIES)("ships the desktop engine and terminal for $target", ({ target, os }) => {
   const config = load("dev", target)
+  const ext = os === "win32" ? ".exe" : ""
+
+  if (os !== "linux") {
+    expect(config.extraMetadata).toMatchObject({
+      name: "rdai-desktop-dev",
+      description: "RDAI Dev",
+      author: { name: "RDAI", email: null },
+      homepage: null,
+    })
+  }
+
   expect(config.extraResources).toEqual([
     {
       from: "resources/",
       to: "",
-      filter: [os === "win32" ? "opencode-cli.exe" : "opencode-cli", "opencode-cli.version"],
+      filter: [`RDAI-Engine${ext}`, "RDAI-Engine.version", `RDAI-PTY${ext}`, "RDAI-identity.md"],
     },
   ])
 })

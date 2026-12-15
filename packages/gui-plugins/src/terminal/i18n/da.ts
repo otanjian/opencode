@@ -15,7 +15,7 @@ export default {
   "create.failed": "Kunne ikke oprette en terminal",
   "create.unsupported": "Denne server er for gammel til terminaler. Opdater OpenCode på denne server.",
   "rename.failed": "Kunne ikke omdøbe terminalen",
-  "rename.unsupported": "Omdøbning af terminaler bliver tilgængelig, når OpenCodes terminaltjeneste genstartes",
+  "rename.unsupported": "Omdøbning af terminaler bliver tilgængelig, når {{product}}’s terminaltjeneste genstartes",
   disconnected: "Terminalforbindelsen blev afbrudt",
   connectionFailed: "Terminalforbindelsen mislykkedes",
   serverOutdated: "Denne server er for gammel til terminaler; opdater OpenCode på den",

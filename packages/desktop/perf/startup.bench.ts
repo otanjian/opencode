@@ -3,6 +3,7 @@ import { Service } from "@opencode/client/service"
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
+import { engineFiles } from "../src/shared/engine-files"
 
 // Home with no projects: what a returning user waits for.
 const home = '[data-action="home-new-session"], [data-action="home-add-project-row"]'
@@ -179,7 +180,7 @@ async function warmService(ctx: LaunchContext<unknown>) {
   const resources =
     process.platform === "darwin" ? join(dirname(ctx.exe!), "..", "Resources") : join(dirname(ctx.exe!), "resources")
 
-  const cli = join(resources, process.platform === "win32" ? "opencode-cli.exe" : "opencode-cli")
+  const cli = join(resources, engineFiles(process.platform).engine)
   const child = spawn(cli, ["serve", "--service"], { env: ctx.env!, detached: true, stdio: "ignore" })
   child.unref()
 

@@ -128,6 +128,45 @@ windows(
   120_000,
 )
 
+windows(
+  "upgrade removes only the legacy homepage from this channel's support fields",
+  async () => {
+    const installer = await harness()
+    const key = `HKCU\\${uninstallKey}`
+    const fields = ["HelpLink", "URLInfoAbout", "URLUpdateInfo", "Readme"]
+    const custom = "https://example.test/support"
+
+    try {
+      const exe = await installer.compile(
+        "support",
+        `  SetShellVarContext current
+  StrCpy $INSTDIR "$EXEDIR\\app"
+  CreateDirectory "$INSTDIR"
+  !insertmacro customInstall`,
+      )
+
+      for (const url of ["https://opencode.ai", "https://opencode.ai/", custom]) {
+        for (const field of fields) {
+          expect((await installer.run(["reg.exe", "add", key, "/v", field, "/d", url, "/f"])).code).toBe(0)
+        }
+
+        expect((await installer.run([exe])).code).toBe(0)
+
+        for (const field of fields) {
+          const read = await installer.run(["reg.exe", "query", key, "/v", field])
+          expect(read.code === 0, field).toBe(url === custom)
+
+          if (url === custom) expect(read.stdout).toContain(custom)
+        }
+      }
+    } finally {
+      await installer.run(["reg.exe", "delete", key, "/f"])
+      await installer.cleanup()
+    }
+  },
+  120_000,
+)
+
 // The running app unpacks an update beside the install directory before the restart. The install takes it
 // only when it belongs to this payload and the old version is gone, and never leaves a staged copy behind.
 const stagedCases = [

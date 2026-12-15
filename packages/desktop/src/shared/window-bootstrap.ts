@@ -11,14 +11,18 @@ export type WindowBootstrap = {
   packaged?: boolean
 }
 
-const prefix = "--opencode-window="
+const prefix = "--rdai-window="
+
+const legacy = "--opencode-window="
 
 export function windowBootstrapArgument(bootstrap: WindowBootstrap) {
   return prefix + encodeURIComponent(JSON.stringify(bootstrap))
 }
 
 export function windowBootstrapFromArguments(args: readonly string[]): WindowBootstrap {
-  const value = args.find((arg) => arg.startsWith(prefix))?.slice(prefix.length)
+  const value =
+    args.find((arg) => arg.startsWith(prefix))?.slice(prefix.length) ??
+    args.find((arg) => arg.startsWith(legacy))?.slice(legacy.length)
 
   if (!value) throw new Error("Window bootstrap argument not found")
 

@@ -3,13 +3,16 @@ import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
 import { jumpList, jumpTask } from "./jump-list"
 import { setNativeTranslations } from "./translations"
 
-const program = "C:\\Program Files\\OpenCode\\OpenCode.exe"
+const program = "C:\\Program Files\\RDAI\\RDAI.exe"
 
 const tasks = () => jumpList(program).flatMap((category) => category.items ?? [])
 
 afterEach(() => setNativeTranslations({ locale: "en", messages: { ...DESKTOP_NATIVE_ENGLISH } }))
 
 test("each task starts the app with a flag that a second instance reads back as that task", () => {
+  expect(tasks().map((item) => item.args)).toEqual(["--rdai-task=new-session", "--rdai-task=new-window"])
+  expect(jumpTask([program, "--opencode-task=new-session"])).toBe("new-session")
+  expect(jumpTask([program, "--opencode-task=new-window"])).toBe("new-window")
   const read = tasks().map((item) => [item.title, jumpTask([program, "--allow-file-access-from-files", item.args!])])
   expect(read).toEqual([
     ["New Session", "new-session"],

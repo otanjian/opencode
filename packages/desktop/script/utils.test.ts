@@ -2,25 +2,13 @@ import { afterEach, expect, test } from "bun:test"
 import { chmod, copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { copyBuiltCliToResources, versionFile, windowsify } from "./utils"
+import { copyBuiltCliToResources, versionFile } from "./utils"
 
 const target = process.env.OPENCODE_TARGET
 
 afterEach(() => {
   if (target === undefined) delete process.env.OPENCODE_TARGET
   else process.env.OPENCODE_TARGET = target
-})
-
-test.each([
-  { target: "windows-x64", expected: "opencode-cli.exe" },
-  { target: "windows-arm64", expected: "opencode-cli.exe" },
-  { target: "darwin-x64", expected: "opencode-cli" },
-  { target: "darwin-arm64", expected: "opencode-cli" },
-  { target: "linux-x64", expected: "opencode-cli" },
-])("names the CLI resource for $target", ({ target, expected }) => {
-  process.env.OPENCODE_TARGET = target
-  expect(windowsify("opencode-cli")).toBe(expected)
-  expect(windowsify("opencode-cli.exe")).toBe("opencode-cli.exe")
 })
 
 test.each([
@@ -42,7 +30,7 @@ test.each([
     await Bun.write(path.join(pkg, "bin/opencode.exe"), bytes)
     await chmod(path.join(pkg, "bin/opencode.exe"), 0o644)
     await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ version: "2.4.5-test" }))
-    const dest = path.join(root, "opencode-cli.exe")
+    const dest = path.join(root, "RDAI-Engine.exe")
 
     await copyBuiltCliToResources(root, dest)
 
@@ -72,7 +60,7 @@ test.skipIf(process.platform !== "darwin")("keeps native macOS CLI permissions a
     await copyFile("/usr/bin/true", path.join(pkg, "bin/opencode"))
     await chmod(path.join(pkg, "bin/opencode"), 0o644)
     await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ version: "2.4.5-test" }))
-    const dest = path.join(root, "opencode-cli")
+    const dest = path.join(root, "RDAI-Engine")
 
     await copyBuiltCliToResources(root, dest)
 

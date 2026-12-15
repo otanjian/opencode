@@ -4,6 +4,8 @@ import { normalizeSettingsUrl, windowBootstrapArgument, windowBootstrapFromArgum
 describe("window bootstrap", () => {
   test("round-trips through argv and keeps unknown values absent", () => {
     const bootstrap = { id: "win a/b ü", firstLaunchPending: false, packaged: true }
+    expect(windowBootstrapArgument(bootstrap)).toStartWith("--rdai-window=")
+    expect(windowBootstrapFromArguments(["electron", `--opencode-window=${encodeURIComponent(JSON.stringify(bootstrap))}`])).toEqual(bootstrap)
     expect(windowBootstrapFromArguments(["electron", windowBootstrapArgument(bootstrap)])).toEqual(bootstrap)
 
     const settings = {

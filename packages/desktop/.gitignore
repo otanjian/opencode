@@ -25,5 +25,7 @@ dist-ssr
 out/
 
 resources/opencode-cli*
+resources/RDAI-Engine*
+resources/RDAI-PTY*
 resources/icons
 resources/*.metainfo.xml

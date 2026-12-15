@@ -128,6 +128,10 @@ export function DialogServer(props: {
                     onKeyDown={keyDown}
                   />
                   {error()}
+                  <details class="settings-server-dialog-hint">
+                    <summary>{language.t("server.connect.pair.link")}</summary>
+                    <code dir="ltr">opencode pair</code>
+                  </details>
                 </div>
               }
             >
@@ -185,9 +189,10 @@ export function DialogServer(props: {
                   onInput={(event) => change("password", event.currentTarget.value)}
                   onKeyDown={keyDown}
                 />
-                <span id="dialog-server-password-hint" class="settings-server-dialog-hint">
+                <details id="dialog-server-password-hint" class="settings-server-dialog-hint">
+                  <summary>{language.t("common.learnMore")}</summary>
                   {language.t("server.connect.password.hint")}
-                </span>
+                </details>
               </div>
             </Show>
             <Show when={view().showScan}>

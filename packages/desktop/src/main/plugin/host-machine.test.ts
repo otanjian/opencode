@@ -187,6 +187,19 @@ const ready: HostCommand<string, string> = { type: "resolve-catalog-ready", repl
 const queue: HostCommand<string, string> = { type: "queue-menubar" }
 
 describe("plugin host catalogs", () => {
+  test("brands both the loading fallback and the translated native plugin template before interpolation", () => {
+    const registration = { ...registered, catalog: { en: { greeting: "OpenCode: {{name}}" }, de } }
+    const pending = replay([registration], createHostState("de"))
+    expect(selectCatalogMessages(pending.state, "plugin").greeting).toBe("{{product}}: {{name}}")
+
+    const loaded = replay(
+      [{ type: "catalog.loaded", owner: "plugin", attempt: 1, messages: { greeting: "{{name}} in OpenCode" } }],
+      pending.state,
+    )
+
+    expect(selectCatalogMessages(loaded.state, "plugin").greeting).toBe("{{name}} in {{product}}")
+  })
+
   test("keeps the locale the user switched to while a plugin's first locale still loads", () => {
     const run = replay(
       [

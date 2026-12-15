@@ -6,6 +6,7 @@ import { updateArtifact, updateSource, updateVersion } from "@opencode/util/desk
 import { verifyWindowsSignature } from "@opencode/util/windows-signature"
 import { getCurrentCli } from "./utils"
 import { writeFeed } from "./release-assets"
+import { engineFiles } from "../src/shared/engine-files"
 
 const options = parseArgs({
   options: {
@@ -111,6 +112,7 @@ try {
 
   for (const target of targets) {
     const cli = getCurrentCli(target)
+    const files = engineFiles(cli.os)
     const name = `${mac ? "mac" : "win"}-${cli.cpu}`
     const stage = path.join(work, name)
     const params = { OPENCODE_TARGET: target, RDAI_PACK_STAGE: stage }
@@ -123,7 +125,7 @@ try {
     )
     await run(desktop, ["bun", "run", "build"], params)
 
-    if ((await Bun.file(path.join(desktop, "resources/opencode-cli.version")).text()).trim() !== version)
+    if ((await Bun.file(path.join(desktop, "resources", files.version)).text()).trim() !== version)
       throw new Error("Bundled CLI does not match desktop version")
     await run(desktop, ["bun", "run", "pack"], params)
 
@@ -143,7 +145,8 @@ try {
       const app = path.join(payload, "app")
       const stageInstaller = stage + "-installer"
       await verifyWindows(path.join(app, channel === "prod" ? "RDAI.exe" : "RDAI Beta.exe"))
-      await verifyWindows(path.join(app, "resources/opencode-cli.exe"))
+      await verifyWindows(path.join(app, "resources", files.engine))
+      await verifyWindows(path.join(app, "resources", files.pty))
       await run(desktop, ["bun", "run", "pack"], {
         ...params,
         RDAI_PACK_STAGE: stageInstaller,

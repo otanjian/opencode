@@ -122,9 +122,10 @@ export function ConnectServerForm(props: {
                     form.dispatch({ type: "field.changed", field: "password", value: event.currentTarget.value })
                   }
                 />
-                <p id="server-connect-password-hint" class="server-connect-hint">
+                <details id="server-connect-password-hint" class="server-connect-hint">
+                  <summary>{language.t("common.learnMore")}</summary>
                   {language.t("server.connect.password.hint")}
-                </p>
+                </details>
               </div>
             </Show>
             <Show when={view().error}>
@@ -154,8 +155,10 @@ export function ConnectServerForm(props: {
           />
           <Show when={view().draft.method === "link"}>
             <footer>
-              <p>{language.t("server.connect.pair.link")}</p>
-              <code dir="ltr">opencode pair</code>
+              <details>
+                <summary>{language.t("server.connect.pair.link")}</summary>
+                <code dir="ltr">opencode pair</code>
+              </details>
             </footer>
           </Show>
         </Show>

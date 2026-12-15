@@ -220,8 +220,11 @@ export const SettingsExtensions: Component<{
                 <span class="settings-extension-heading text-13-medium">
                   {language.t("settings.extensions.availableAll")}
                 </span>
-                <span class="text-13-regular text-v2-text-text-muted">
-                  {language.t("settings.extensions.manageConfig")}
+                <span
+                  class="text-13-regular text-v2-text-text-muted"
+                  title={language.t("settings.extensions.manageConfig")}
+                >
+                  {language.t("settings.providers.tag.config")}
                 </span>
               </div>
               <SettingsList variant="catalog">
@@ -342,8 +345,11 @@ export const SettingsExtensions: Component<{
                   {language.t("settings.extensions.availableAll")}
                 </span>
                 <div class="flex items-center gap-3">
-                  <span class="text-13-regular text-v2-text-text-muted">
-                    {language.t("settings.extensions.manageConfig")}
+                  <span
+                    class="text-13-regular text-v2-text-text-muted"
+                    title={language.t("settings.extensions.manageConfig")}
+                  >
+                    {language.t("settings.providers.tag.config")}
                   </span>
                   <Show when={hasPackages()}>
                     <Button

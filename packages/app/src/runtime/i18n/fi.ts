@@ -274,7 +274,7 @@ export const dict = {
   "dialog.model.empty": "Ei mallituloksia",
   "dialog.model.manage": "Hallitse malleja",
   "dialog.model.manage.description": "Mukauta, mitkä mallit näkyvät mallivalitsimessa.",
-  "dialog.model.unpaid.freeModels.title": "OpenCoden tarjoamat ilmaiset mallit",
+  "dialog.model.unpaid.freeModels.title": "{{product}}:n tarjoamat ilmaiset mallit",
   "dialog.model.unpaid.addMore.title": "Lisää malleja suosituilta palveluntarjoajilta",
   "dialog.model.unpaid.viewMoreProviders": "Katso yli 70 muuta palveluntarjoajaa",
   "dialog.provider.viewAll": "Näytä lisää palveluntarjoajia",
@@ -284,7 +284,7 @@ export const dict = {
   "provider.connect.status.waiting": "Odotetaan valtuutusta",
   "provider.connect.status.failed": "Valtuutus epäonnistui: {{error}}",
   "provider.connect.apiKey.description":
-    "Anna {{provider}}-API-avaimesi yhdistääksesi tilisi ja käyttääksesi {{provider}}-malleja OpenCodessa.",
+    "Anna {{provider}}-API-avaimesi yhdistääksesi tilisi ja käyttääksesi {{provider}}-malleja {{product}}:ssä.",
   "provider.connect.apiKey.label": "{{provider}}-API-avain",
   "provider.connect.apiKey.placeholder": "API-avain",
   "provider.connect.apiKey.required": "API-avain vaaditaan",
@@ -526,7 +526,7 @@ export const dict = {
   "settings.general.section.notifications": "Järjestelmän ilmoitukset",
   "settings.general.section.sounds": "Äänitehosteet",
   "settings.general.row.language.title": "Kieli",
-  "settings.general.row.language.description": "Vaihda OpenCoden näyttökieli",
+  "settings.general.row.language.description": "Vaihda {{product}}:n näyttökieli",
   "settings.general.row.shell.title": "Terminaalin komentotulkki",
   "settings.general.row.shell.description": "Terminaalin ja agenttityökalujen käyttämä komentotulkki",
   "settings.general.row.shell.autoDefault": "Automaattinen (oletus)",
@@ -535,7 +535,7 @@ export const dict = {
   "settings.general.row.colorScheme.description":
     "Valitse, käyttääkö OpenCode järjestelmän mukaista, vaaleaa vai tummaa teemaa",
   "settings.general.row.theme.title": "Teema",
-  "settings.general.row.theme.description": "Mukauta OpenCoden teemaa.",
+  "settings.general.row.theme.description": "Mukauta {{product}}:n teemaa.",
   "settings.general.row.font.title": "Koodifontti",
   "settings.general.row.font.description": "Mukauta koodilohkoissa käytettyä fonttia",
   "settings.general.row.terminalFont.title": "Terminaalin fontti",
@@ -726,7 +726,7 @@ export const dict = {
   "desktop.recovery.action.exportLogs": "Vie lokit",
   "desktop.recovery.action.keepWaiting": "Jatka odottamista",
   "desktop.recovery.action.quit": "Lopeta",
-  "desktop.recovery.loadFailed": "OpenCoden lataaminen epäonnistui",
+  "desktop.recovery.loadFailed": "{{product}}:n lataaminen epäonnistui",
   "desktop.recovery.terminated": "OpenCode-ikkuna sulkeutui odottamatta",
   "desktop.recovery.unresponsive": "OpenCode ei vastaa",
   "desktop.recovery.unresponsive.detail": "Voit käynnistää sovelluksen uudelleen, avata lokit tai jatkaa odottamista.",
@@ -944,7 +944,7 @@ export const dict = {
   "provider.connect.models.description": "Valitse malli, jolla aloitat. Voit vaihtaa mallia milloin tahansa.",
   "provider.connect.models.available": "Saatavilla olevat mallit",
   "provider.connect.chatgptWelcome.title": "ChatGPT yhdistetty",
-  "provider.connect.chatgptWelcome.description": "Kelpoiset OpenCoden pyynnöt voivat käyttää ChatGPT-tilaustasi.",
+  "provider.connect.chatgptWelcome.description": "Kelpoiset {{product}}:n pyynnöt voivat käyttää ChatGPT-tilaustasi.",
   "provider.connect.chatgptWelcome.usage": "Hallitse käyttöä ChatGPT:n asetuksissa",
   "provider.connect.chatgptWelcome.confirm": "Selvä",
   "provider.connect.models.list": "Palveluntarjoajan {{provider}} mallit",
@@ -1071,7 +1071,7 @@ export const dict = {
   "server.connect.link.unreachable":
     "Osoitteeseen {{url}} ei saatu yhteyttä. Varmista, että tämä laite tavoittaa palvelimen, ja yritä uudelleen.",
   "server.connect.link.legacy":
-    "Tämä pariliitoskoodi on OpenCoden vanhemmasta versiosta. Päivitä OpenCode palvelimella ja suorita sitten opencode pair uudelleen.",
+    "Tämä pariliitoskoodi on CLI:n vanhemmasta versiosta. Päivitä OpenCode palvelimella ja suorita sitten opencode pair uudelleen.",
   "server.connect.camera.native":
     "Tämä sivu ei voi käyttää kameraa HTTP:n kautta. Liitä pariliitoslinkki yllä olevaan kenttään.",
   "dialog.server.signedOut":
@@ -1093,7 +1093,7 @@ export const dict = {
   "home.sessions.load.timeout": "Palvelin ei vastannut ajoissa",
   "tips.browse.title": "Ohjaa selaintasi",
   "tips.browse.description":
-    "Anna OpenCoden työskennellä selaimessasi välilehtiesi, kirjautumistesi ja laajennustesi kanssa.",
+    "Anna {{product}}:n työskennellä selaimessasi välilehtiesi, kirjautumistesi ja laajennustesi kanssa.",
   "tips.browse.install": "Asenna",
   "tips.hex.title": "Käytä ääntäsi",
   "tips.hex.description":

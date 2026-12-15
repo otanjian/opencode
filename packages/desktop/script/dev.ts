@@ -18,7 +18,8 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { brandChannel } from "@opencode/util/brand"
 import { prepareDevElectron } from "./dev-electron"
-import { downloadCliToResources, windowsify } from "./utils"
+import { engineFiles } from "../src/shared/engine-files"
+import { downloadCliToResources, getCurrentCli } from "./utils"
 
 type ServerSource = { type: "build" } | { type: "download"; version: string }
 
@@ -69,7 +70,7 @@ async function prepareDevServer(source: ServerSource) {
   if (process.env.OPENCODE_DESKTOP_REUSE_SERVER !== "1") return prepareServer(source)
 
   if (source.type === "download") {
-    return downloadCliToResources(source.version, windowsify("resources/opencode-cli-dev"))
+    return downloadCliToResources(source.version, join("resources", engineFiles(getCurrentCli().os).development))
   }
 
   process.env.OPENCODE_DESKTOP_CLI_DEV = join(import.meta.dirname, "../../cli")
@@ -77,7 +78,7 @@ async function prepareDevServer(source: ServerSource) {
 
 async function prepareServer(source: ServerSource) {
   if (source.type === "download")
-    return downloadCliToResources(source.version, windowsify("resources/opencode-cli-dev"))
+    return downloadCliToResources(source.version, join("resources", engineFiles(getCurrentCli().os).development))
   buildWebUi()
   process.env.OPENCODE_DESKTOP_CLI_DEV = join(import.meta.dirname, "../../cli")
 

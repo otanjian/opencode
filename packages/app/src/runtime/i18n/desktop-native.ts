@@ -2,6 +2,8 @@ import { flow, Option, Schema } from "effect"
 import { Brand } from "@opencode/util/brand"
 import { brandProductValue } from "./brand-copy"
 
+export { brandPluginCopy } from "./brand-copy"
+
 export const DESKTOP_NATIVE_LOCALES = [
   "en",
   "zh",
@@ -287,7 +289,7 @@ export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.menu.nextProject": "Next Project",
   "desktop.menu.minimize": "Minimize",
   "desktop.menu.maximize": "Maximize",
-  "desktop.menu.documentation": "OpenCode Documentation",
+  "desktop.menu.documentation": "{{product}} Documentation",
   "desktop.menu.supportForum": "Support Forum",
   "desktop.menu.shareFeedback": "Share Feedback",
   "desktop.menu.reportBug": "Report a Bug",

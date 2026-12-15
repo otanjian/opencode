@@ -194,7 +194,14 @@ test("a call starts the newest available GPT-Live model the server lists", async
   void result.transport.join({ id: "ses_1" }, "")
   await settle()
 
-  expect(result.session.mock.calls[0][0]).toMatchObject({ model: "gpt-live-2", session: { model: "gpt-live-2" } })
+  expect(result.session.mock.calls[0][0]).toMatchObject({
+    model: "gpt-live-2",
+    session: {
+      model: "gpt-live-2",
+      instructions: expect.stringContaining("RDAI's voice assistant"),
+      delegation: { responses: { instructions: expect.stringContaining("RDAI's Desktop voice assistant") } },
+    },
+  })
 })
 
 test("a server without an available GPT-Live model fails the join as unavailable", async () => {

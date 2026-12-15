@@ -6,13 +6,17 @@ import { promisify } from "node:util"
 import { app } from "electron"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import installer from "../../../../../install?raw"
+import { engineFiles } from "../../shared/engine-files"
 import { DesktopPaths } from "../paths"
 import { BUNDLED_CLI_VERSION_KEY } from "../storage/keys"
 import { getStore } from "../storage/store"
 import { parseCliVersion, stageName } from "./cli-version"
 import { DesktopCliState } from "./desktop-cli-state"
+import { stageCompanions } from "./engine-resources"
 
 const execFileAsync = promisify(execFile)
+
+const files = engineFiles(process.platform)
 
 // The first `--version` after an update can take several seconds while antivirus scans the executable.
 const RUN_TIMEOUT_MS = 30_000
@@ -84,8 +88,8 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
   const paths = yield* DesktopPaths.resolve
 
   const bundled = app.isPackaged
-    ? path.join(process.resourcesPath, executableName())
-    : path.join(paths.developmentResourcesRoot, isolated ? developmentExecutableName() : executableName())
+    ? path.join(process.resourcesPath, files.engine)
+    : path.join(paths.developmentResourcesRoot, isolated ? files.development : files.engine)
 
   yield* Effect.logInfo("v2 CLI executable resolved", { bundled, packaged: app.isPackaged })
   const version = yield* bundledVersion(bundled)
@@ -106,7 +110,7 @@ const bundledVersion = Effect.fn("DesktopCli.bundledVersion")(function* (bundled
   // async read waits behind everything else the main thread is doing at that moment.
   const shipped = yield* Effect.sync(() => {
     try {
-      return readFileSync(path.join(path.dirname(bundled), "opencode-cli.version"), "utf8").trim()
+      return readFileSync(path.join(path.dirname(bundled), files.version), "utf8").trim()
     } catch {
       return ""
     }
@@ -147,7 +151,9 @@ const installCli = Effect.fn("DesktopCli.install")(function* (source: string, ve
   // x64 and ARM64 installers share userData on Windows ARM64, so a same-version switch must not reuse the other copy.
   const stage = stageName(version)
   const directory = path.join(app.getPath("userData"), "cli", stage)
-  const destination = path.join(directory, executableName())
+  const destination = path.join(directory, path.basename(source))
+
+  if (app.isPackaged) yield* Effect.tryPromise(() => stageCompanions(path.dirname(source), directory))
 
   if (existsSync(destination)) {
     yield* Effect.logInfo("v2 CLI staged executable reused", { path: destination, version })
@@ -225,11 +231,3 @@ const runInstaller = Effect.fn("DesktopCli.installForUser")(function* (binary: s
     }),
   )
 })
-
-function executableName() {
-  return process.platform === "win32" ? "opencode-cli.exe" : "opencode-cli"
-}
-
-function developmentExecutableName() {
-  return process.platform === "win32" ? "opencode-cli-dev.exe" : "opencode-cli-dev"
-}

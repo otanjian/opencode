@@ -61,7 +61,7 @@ for tarball in "$@"; do
   } | awk -F/ '{ print NF "\t" $0 }' | sort -t "$(printf '\t')" -k1,1nr | cut -f2- > "$list"
   echo "Signing $(wc -l < "$list" | tr -d ' ') items in $app"
   while IFS= read -r item; do
-    if [ "$item" = "$app/Contents/Resources/opencode-cli" ]; then
+    if [ "$item" = "$app/Contents/Resources/RDAI-Engine" ]; then
       # The bundled Bun CLI loads bun-pty's native library; Electron and its helpers do not need this exception.
       sign "$item" "$release_dir/entitlements/desktop-cli.plist"
     else

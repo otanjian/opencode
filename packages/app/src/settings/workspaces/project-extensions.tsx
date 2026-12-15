@@ -463,7 +463,11 @@ export const ProjectSettingsExtensions: Component<{
               <ProjectSectionHeader
                 kind="mcps"
                 empty={projectMcpNames().length === 0}
-                action={<span>{language.t("settings.extensions.manageConfig")}</span>}
+                action={
+                  <span title={language.t("settings.extensions.manageConfig")}>
+                    {language.t("settings.providers.tag.config")}
+                  </span>
+                }
               />
               <Show when={projectMcpNames().length > 0}>
                 <ExtensionCard>{mcpRows(projectMcpNames())}</ExtensionCard>
@@ -484,7 +488,11 @@ export const ProjectSettingsExtensions: Component<{
               <ProjectSectionHeader
                 kind="plugins"
                 empty={pluginLists() !== undefined && projectPlugins().length === 0}
-                action={<span>{language.t("settings.extensions.manageConfig")}</span>}
+                action={
+                  <span title={language.t("settings.extensions.manageConfig")}>
+                    {language.t("settings.providers.tag.config")}
+                  </span>
+                }
               />
               <Show when={plugins.view().status === "loading"}>
                 <p class="project-settings-extension-empty-description">{language.t("common.loading")}</p>

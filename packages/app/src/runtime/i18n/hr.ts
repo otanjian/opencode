@@ -949,7 +949,7 @@ export const dict = {
   "provider.connect.models.description": "Odaberite model za početak. Model možete promijeniti u bilo kojem trenutku.",
   "provider.connect.models.available": "Dostupni modeli",
   "provider.connect.chatgptWelcome.title": "ChatGPT je povezan",
-  "provider.connect.chatgptWelcome.description": "Prihvatljivi zahtjevi u OpenCodeu mogu koristiti vaš ChatGPT plan.",
+  "provider.connect.chatgptWelcome.description": "Prihvatljivi zahtjevi u {{product}}-u mogu koristiti vaš ChatGPT plan.",
   "provider.connect.chatgptWelcome.usage": "Upravljajte potrošnjom u postavkama ChatGPT-a",
   "provider.connect.chatgptWelcome.confirm": "Razumijem",
   "provider.connect.models.list": "Modeli dostupni od pružatelja {{provider}}",
@@ -1081,7 +1081,7 @@ export const dict = {
   "server.connect.link.unreachable":
     "Nije moguće pristupiti {{url}}. Provjerite može li ovaj uređaj pristupiti poslužitelju, a zatim pokušajte ponovno.",
   "server.connect.link.legacy":
-    "Ovaj kod za uparivanje potječe iz starije verzije OpenCodea. Ažurirajte OpenCode na poslužitelju, a zatim ponovno pokrenite opencode pair.",
+    "Ovaj kod za uparivanje potječe iz starije verzije CLI-ja. Ažurirajte OpenCode na poslužitelju, a zatim ponovno pokrenite opencode pair.",
   "server.connect.camera.native":
     "Ova stranica ne može koristiti kameru preko HTTP-a. Zalijepite poveznicu za uparivanje iznad.",
   "dialog.server.signedOut":

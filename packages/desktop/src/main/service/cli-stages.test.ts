@@ -19,18 +19,19 @@ describe("cleanStages", () => {
     try {
       input.staged.forEach((version) => {
         mkdirSync(path.join(root, version))
-        writeFileSync(path.join(root, version, "opencode-cli"), version)
+        writeFileSync(path.join(root, version, "RDAI-Engine"), version)
+        writeFileSync(path.join(root, version, "RDAI-PTY"), version)
       })
       writeFileSync(path.join(root, "unrelated"), "")
 
       await Effect.runPromise(
-        cleanStages(path.join(root, input.current, "opencode-cli"), { keep: input.keep }).pipe(
+        cleanStages(path.join(root, input.current, "RDAI-Engine"), { keep: input.keep }).pipe(
           Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
         ),
       )
 
       expect(readdirSync(root).sort()).toEqual([input.current, ...(input.keep ?? []), "unrelated"].sort())
-      expect(readdirSync(path.join(root, input.current))).toEqual(["opencode-cli"])
+      expect(readdirSync(path.join(root, input.current)).sort()).toEqual(["RDAI-Engine", "RDAI-PTY"])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

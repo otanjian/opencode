@@ -230,7 +230,10 @@ function OwnServerPlugins(props: { plugins: readonly PluginInfo[]; updates?: Ext
         <For each={failedBuiltins()}>{(id) => row({ id, name: id, builtin: true })}</For>
       </SettingsList>
       <Show when={host.installed().some((item) => !item.builtin)}>
-        <p class="text-11-regular text-v2-text-text-muted">{language.t("settings.plugins.parts.note")}</p>
+        <details class="text-11-regular text-v2-text-text-muted">
+          <summary>{language.t("common.learnMore")}</summary>
+          {language.t("settings.plugins.parts.note")}
+        </details>
       </Show>
     </>
   )

@@ -16,7 +16,7 @@ export default {
   "create.unsupported": "Tämä palvelin on liian vanha terminaaleille. Päivitä OpenCode tällä palvelimella.",
   "rename.failed": "Terminaalia ei voitu nimetä uudelleen",
   "rename.unsupported":
-    "Terminaalien uudelleennimeäminen on käytettävissä, kun OpenCoden terminaalipalvelu käynnistyy uudelleen",
+    "Terminaalien uudelleennimeäminen on käytettävissä, kun {{product}}:n terminaalipalvelu käynnistyy uudelleen",
   disconnected: "Terminaalin yhteys katkesi",
   connectionFailed: "Terminaalin yhteys epäonnistui",
   serverOutdated: "Tämä palvelin on liian vanha terminaaleille; päivitä OpenCode sillä",

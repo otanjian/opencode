@@ -20,6 +20,7 @@ import type { RsmBrokerOptions } from "./broker"
 import { RuntimePackageError, type RuntimeManifest } from "./client"
 import { installSkill } from "./packages"
 import { sharedPool, publicSource, keyOf } from "./shared"
+import { engineEnvironment } from "../service/engine-resources"
 
 const localTools = new Map<string, string>([
   ...RsmLocalTools.map((name) => [name, name] as const),
@@ -332,6 +333,7 @@ export function createDesktopRuntime(options: {
           windowsHide: true,
           env: {
             ...process.env,
+            ...engineEnvironment(command[0]),
             OPENCODE_PASSWORD: password,
             OPENCODE_SERVER_PASSWORD: password,
             OPENCODE_DB: path.join(root, "sessions.db"),
@@ -566,6 +568,7 @@ export function createDesktopRuntime(options: {
         windowsHide: true,
         env: {
           ...process.env,
+          ...engineEnvironment(command[0]),
           OPENCODE_PASSWORD: password,
           OPENCODE_SERVER_PASSWORD: password,
           OPENCODE_DB: path.join(root, "sessions.db"),

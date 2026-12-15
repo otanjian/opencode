@@ -12,6 +12,7 @@ import { BackgroundServiceMachine } from "./background-service-machine"
 import { cleanStages } from "./cli-stages"
 import { keptStages, serviceVersion, shouldRetryEnsure } from "./cli-version"
 import { DesktopCli } from "./desktop-cli"
+import { engineEnvironment } from "./engine-resources"
 import { getKeepServiceRunning } from "./keep-running"
 import { SidecarCredentials } from "./sidecar-credentials"
 import { takeSidecarProbe } from "./sidecar-probe"
@@ -80,6 +81,7 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
   const run = (version = setup.version) =>
     setup.client.Service.ensure({
       file: setup.file,
+      env: engineEnvironment(setup.cli.command[0]),
       version,
       // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
       // services could boot against the same database.

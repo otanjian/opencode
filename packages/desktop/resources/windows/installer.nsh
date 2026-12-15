@@ -11,6 +11,7 @@
   StrCpy $sharedInstallDir ""
   ${StdUtils.GetParentPath} $R0 $INSTDIR
   ${If} $INSTDIR == "$R0\${APP_FILENAME}"
+  ${OrIf} $INSTDIR == "$R0\@opencodedesktop"
     ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
       StrCpy $sharedInstallDir $INSTDIR
       ; The old uninstaller would delete every channel's files from the shared directory, so the
@@ -25,7 +26,21 @@
   ${EndIf}
 !macroend
 
+; Before RDAI had its own author metadata, NSIS copied the old homepage into all four fields.
+; Leave any administrator-supplied values and the other products' uninstall keys alone.
+!macro removeLegacyLink field
+  ReadRegStr $R0 SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "${field}"
+  ${If} $R0 == "https://opencode.ai"
+  ${OrIf} $R0 == "https://opencode.ai/"
+    DeleteRegValue SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "${field}"
+  ${EndIf}
+!macroend
+
 !macro customInstall
+  !insertmacro removeLegacyLink HelpLink
+  !insertmacro removeLegacyLink URLInfoAbout
+  !insertmacro removeLegacyLink URLUpdateInfo
+  !insertmacro removeLegacyLink Readme
   ; Chromium's sandbox needs read/execute access to the installed runtime files.
   ; https://github.com/electron/electron/issues/49143#issuecomment-3618354787
   nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*S-1-15-2-2:(OI)(CI)(RX)"'
@@ -195,6 +210,7 @@
         ; Stage beside the directory the install will use, which customInit moves out of the shared one.
         ${StdUtils.GetParentPath} $R5 $R1
         ${If} $R1 == "$R5\${APP_FILENAME}"
+        ${OrIf} $R1 == "$R5\@opencodedesktop"
           !insertmacro removeStagedUpdates $R1
           StrCpy $R1 "$R5\${APP_ID}"
         ${EndIf}

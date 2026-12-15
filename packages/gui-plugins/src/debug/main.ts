@@ -4,6 +4,7 @@ import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { getHeapSpaceStatistics, getHeapStatistics, writeHeapSnapshot } from "node:v8"
 import type { Plugin } from "@opencode/plugin/gui/main"
+import { Brand } from "@opencode/util/brand"
 import { HeapSnapshots, MemoryDiagnostics } from "./contract"
 import {
   createHeapCaptureState,
@@ -70,7 +71,7 @@ const pageStatsScript = `(() => {
 
 const setup: Plugin.MainSetup = (ctx) => {
   const capture = async (root: string, includeServer: boolean) => {
-    const directory = path.join(root, `opencode-heap-${new Date().toISOString().replace(/[:.]/g, "")}`)
+    const directory = path.join(root, `${Brand.name}-heap-${new Date().toISOString().replace(/[:.]/g, "")}`)
 
     // Snapshots hold prompts, file contents and credentials. Recursive, because Downloads can be missing on Linux.
     await mkdir(directory, { recursive: true, mode: 0o700 })
