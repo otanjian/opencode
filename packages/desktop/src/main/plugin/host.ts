@@ -195,6 +195,7 @@ export function createHost(input: {
   readonly appState: () => State
   /** Stops every plugin but the one whose scope is `keep`, then runs the handoff or relaunches. */
   readonly restart: (keep: Scope, handoff?: Handoff) => Promise<void>
+  readonly onBeforeQuit: (handler: () => boolean) => () => void
   readonly log: ErrorLog
   /** Plugin logs at their own level. */
   readonly write: <Data extends Readonly<Record<string, unknown>>>(
@@ -834,6 +835,7 @@ export function createHost(input: {
       get lifecycle() {
         return (created.lifecycle ??= {
           restart: (handoff) => lifecycle.restart(instance.scope, handoff),
+          onBeforeQuit: input.onBeforeQuit,
         } satisfies Lifecycle)
       },
       get app() {

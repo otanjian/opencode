@@ -3,7 +3,16 @@
 
 import type { Schema } from "effect"
 import type { Context } from "./context.js"
-import { Registry, type Catalog, type Cleanup, type Contract, type Messages, type Persisted, type StoreDeclaration, type StoreFrom } from "./core.js"
+import {
+  Registry,
+  type Catalog,
+  type Cleanup,
+  type Contract,
+  type Messages,
+  type Persisted,
+  type StoreDeclaration,
+  type StoreFrom,
+} from "./core.js"
 import type { Desktop, Layout, Locale, OpenOptions, SessionRef, StorageScope, StoreOptions } from "./host-apis.js"
 import type { MainContext } from "./main.js"
 import type { Command, IconName, Panel, PanelTab, SlotMap } from "./registries.js"
@@ -498,6 +507,17 @@ export interface BuiltinMainStorage extends MainStorage {
 
 /** The app process's lifetime. */
 export interface Lifecycle {
+  /**
+   * Defers a user-initiated quit when a built-in has work to finish. Returns an unsubscribe function.
+   *
+   * @param handler - Return true to hold this quit and start the pending work. A restart handoff bypasses the hook.
+   * @example
+   * ```ts
+   * ctx.onCleanup(builtinMainContext(ctx).lifecycle.onBeforeQuit(() => deferQuit()))
+   * ```
+   */
+  onBeforeQuit(handler: () => boolean): () => void
+
   /**
    * Marks the app as quitting and disposes every plugin but the caller, then runs handoff (e.g. quitAndInstall) or
    * relaunches. The caller outlives shutdown until the handoff settles, and keeps running when it fails: the other

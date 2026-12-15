@@ -53,7 +53,7 @@ test.each(channels)("channel identity for $channel", ({ channel, appId, scheme, 
   expect(config.appId).toBe(appId)
   expect(config.productName).toBe(productName)
   expect(config.protocols).toEqual({ name: productName, schemes: [scheme] })
-  // No RDAI update service is configured yet, so builds ship without an update feed.
+  // Ordinary local builds stay offline unless an RDAI release feed is explicitly selected.
   expect(config.publish).toBeUndefined()
   expect(config.extraMetadata?.desktopName).toBe(`${appId}.desktop`)
   // The executable must never end in `.desktop`: libappimage resolves the
@@ -75,6 +75,61 @@ test.each(channels)("channel identity for $channel", ({ channel, appId, scheme, 
   // fpm rejects flags after the first src=dest mapping, so the flag must come first.
   expect(config.rpm?.fpm?.[0]).toBe("--rpm-rpmbuild-define=_build_id_links none")
   expect(config.deb?.fpm).not.toContain("--rpm-rpmbuild-define=_build_id_links none")
+})
+
+test.each([
+  {
+    target: "windows-x64",
+    channel: "prod",
+    feed: "rdai-stable-updates",
+    version: "0.0.4",
+    name: "RDAI",
+    pe: "0.0.4.0",
+  },
+  {
+    target: "windows-x64",
+    channel: "beta",
+    feed: "rdai-beta-updates-qa",
+    version: "0.0.4-beta.3",
+    name: "RDAI Beta",
+    pe: "0.0.4.3",
+  },
+  { target: "darwin-x64", channel: "beta", feed: "rdai-beta-updates-qa", version: "0.0.4-beta.3", name: "RDAI Beta" },
+])("keeps the $target application identity and configures the selected update channel", (row) => {
+  const env = {
+    OPENCODE_VERSION: row.version,
+    RDAI_UPDATE_FEED: row.feed,
+    RDAI_WINDOWS_PUBLISHER: "Example",
+    RDAI_WINDOWS_CERT_SHA1: "a".repeat(40),
+  }
+
+  const previous = Object.keys(env).map((key) => [key, process.env[key]] as const)
+  Object.assign(process.env, env)
+
+  try {
+    const config = load(row.channel, row.target)
+    expect(config.productName).toBe(row.name)
+    expect(config.appId).toBe(channels.find((c) => c.channel === row.channel)?.appId)
+    expect(config.extraMetadata).toMatchObject({ name: `rdai-desktop-${row.channel}`, version: row.version })
+    expect(config.publish).toEqual({
+      provider: "generic",
+      url: `https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download/${row.feed}/`,
+      useMultipleRangeRequest: false,
+    })
+
+    if (row.target === "windows-x64") {
+      expect(config.buildVersion).toBe(row.pe)
+      expect(config.buildNumber).toBe(row.pe?.split(".").at(-1))
+      expect(config.win?.forceCodeSigning).toBe(true)
+      expect(config.win?.verifyUpdateCodeSignature).toBe(true)
+      expect(config.win?.signtoolOptions).toMatchObject({ publisherName: "Example", certificateSha1: "a".repeat(40) })
+    }
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
 })
 
 test.each([
@@ -133,8 +188,16 @@ test("shared packaging defaults", async () => {
   expect(config.nsis?.include).toBe(include)
   expect(await Bun.file(include).exists()).toBe(true)
   expect(config.files).toContain("!resources/opencode-cli*")
+})
+
+test.each(CLI_BINARIES)("ships only the selected CLI for $target", ({ target, os }) => {
+  const config = load("dev", target)
   expect(config.extraResources).toEqual([
-    { from: "resources/", to: "", filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"] },
+    {
+      from: "resources/",
+      to: "",
+      filter: [os === "win32" ? "opencode-cli.exe" : "opencode-cli", "opencode-cli.version"],
+    },
   ])
 })
 

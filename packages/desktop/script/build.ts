@@ -10,7 +10,7 @@ import { verifyBundles } from "./verify-bundles"
 // beta the beta CLI, and prod fails.
 const dir = path.resolve(import.meta.dir, "..")
 
-const cli = path.resolve(dir, "../cli/dist")
+const cli = path.resolve(dir, process.env.RDAI_CLI_DIR ?? "../cli/dist")
 
 const channel = resolveChannel()
 
@@ -22,7 +22,7 @@ await $`bun ./script/copy-metainfo.ts ${channel}`
 
 const built = await exists(path.join(cli, getCurrentCli().package.replace("@opencode/", "")))
 
-if (channel === "prod" && !built)
+if ((channel === "prod" || process.env.RDAI_UPDATE_FEED) && !built)
   throw new Error(`Production desktop builds bundle the CLI from ${cli}; build it first`)
 
 if (built) await copyBuiltCliToResources(cli)

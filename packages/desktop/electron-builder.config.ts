@@ -7,6 +7,7 @@ import { brandChannel, Brand, type BrandChannel } from "@opencode/util/brand"
 import { NativeArch } from "../../script/native-arch"
 import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
 import { CLI_BINARIES, getCurrentCli, nodePtyPackage } from "./script/utils"
+import { updateConfig } from "./script/update-config"
 import { previewBinding, verifyPreviewBinding } from "./script/preview-binding"
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
@@ -39,8 +40,6 @@ function resolveChannel(): Exclude<BrandChannel, "local"> {
   return "dev"
 }
 
-// No RDAI update service is configured yet, so builds ship without a feed: electron-updater only enables itself when
-// app-update.yml exists. Add a `publish` here once a real RDAI feed is deployed.
 function artifactName(channel: Exclude<BrandChannel, "local">) {
   const prefix = channel === "prod" ? "rdai-desktop" : `rdai-desktop-${channel}`
 
@@ -65,10 +64,18 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
   const appId = identity.appID
   const target = getCurrentCli()
   const binding = previewBinding(target.os, target.cpu)
+  const update = updateConfig(channel, target.os, process.env)
   const desktopName = `${appId}.desktop`
+  const extraMetadata: NonNullable<Configuration["extraMetadata"]> = { desktopName }
+
+  if (process.env.OPENCODE_VERSION) extraMetadata.version = process.env.OPENCODE_VERSION
+
+  if (update) extraMetadata.name = update.name
 
   return {
     artifactName: artifactName(channel),
+    buildNumber: update?.buildNumber,
+    buildVersion: update?.buildVersion,
     directories: {
       output: "dist",
       buildResources: "resources",
@@ -79,9 +86,9 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
     // https://developer.gnome.org/documentation/guidelines/maintainer/integrating.html
     // https://www.electron.build/docs/linux/
     // Release builds take their version from OPENCODE_VERSION instead of rewriting package.json.
-    extraMetadata: process.env.OPENCODE_VERSION
-      ? { desktopName, version: process.env.OPENCODE_VERSION }
-      : { desktopName },
+    publish: update?.publish,
+    // NSIS saves the old installer under <package name>-updater. The feed must name that same cache.
+    extraMetadata,
     files: [
       "out/**/*",
       "resources/**/*",
@@ -111,7 +118,7 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
       {
         from: "resources/",
         to: "",
-        filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"],
+        filter: [target.os === "win32" ? "opencode-cli.exe" : "opencode-cli", "opencode-cli.version"],
       },
     ],
     // Electron stores cookies in plain text by default. The browser pane keeps sign-ins, so encrypt them with the OS
@@ -208,7 +215,15 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
     win: {
       icon: `resources/icons/icon.ico`,
       target: ["nsis"],
-      verifyUpdateCodeSignature: false,
+      verifyUpdateCodeSignature: true,
+      forceCodeSigning: !!update?.publisherName,
+      signtoolOptions: update?.publisherName
+        ? {
+            publisherName: update.publisherName,
+            certificateSha1: process.env.RDAI_WINDOWS_CERT_SHA1,
+            signingHashAlgorithms: ["sha256"],
+          }
+        : undefined,
     },
     nsis: {
       include: path.join(packageDir, "resources", "windows", "installer.nsh"),

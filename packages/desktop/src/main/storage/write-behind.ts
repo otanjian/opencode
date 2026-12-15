@@ -61,7 +61,11 @@ export function createWriteBehind<T>(input: {
     closed: () => isWriteBehindClosed(current.state),
     set: (key: string, value: T) => dispatch({ type: "set", key, value }),
     drop: (predicate: (value: T) => boolean) => dispatch({ type: "drop", predicate }),
-    flush: () => dispatch({ type: "flush.requested" }),
+    flush: () => {
+      dispatch({ type: "flush.requested" })
+
+      return selectPendingRows(current.state).size === 0
+    },
     close: () => dispatch({ type: "close.requested" }),
   }
 }

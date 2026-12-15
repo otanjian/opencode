@@ -53,10 +53,17 @@ const decodeChangelog = Schema.decodeUnknownOption(Changelog)
  * request fails, so the release stays unseen for the next start.
  */
 export async function loadWhatsNewHighlights(input: {
+  readonly desktop: boolean
   readonly previous: string
   readonly current: string
   readonly signal: AbortSignal
 }): Promise<readonly Highlight[]> {
+  if (input.desktop) {
+    const description = import.meta.env.RDAI_RELEASE_NOTES
+
+    return description ? [{ title: `RDAI ${input.current}`, description }] : []
+  }
+
   const response = await fetch(CHANGELOG_URL, { signal: input.signal, headers: { Accept: "application/json" } })
 
   if (!response.ok) throw new Error(`The changelog request failed with ${response.status}`)

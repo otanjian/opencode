@@ -59,6 +59,7 @@ export const layer = Layer.effect(
             servers,
             appState: lifecycle.state,
             restart: lifecycle.restart,
+            onBeforeQuit: lifecycle.onBeforeQuit,
             log: (message, data) => runFork(Effect.logError(message, data)),
             write: (level, message, data) => runFork(Effect.logWithLevel(LEVELS[level])(message, data)),
           })

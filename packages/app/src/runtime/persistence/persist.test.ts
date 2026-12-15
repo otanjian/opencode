@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { PersistenceSyncAPI, PersistenceSyncCallback, SyncStorage } from "@solid-primitives/storage"
 import { createRoot } from "solid-js"
 import { createStore } from "solid-js/store"
-import { flushPersisted, persistStore } from "./persist"
+import { flushPersisted, persistStore, settlePersisted } from "./persist"
 import { isPersistReady } from "./persist-machine"
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -240,4 +240,38 @@ describe("persistStore", () => {
     second.dispose()
     expect(second.writes).toHaveLength(1)
   })
+})
+
+test("an update waits for an outstanding draft write and retries a failed upload without another edit", async () => {
+  const first = Promise.withResolvers<void>()
+  const attempts: string[] = []
+
+  const current = createRoot((dispose) => {
+    const [store, setStore] = createStore({ text: "" })
+
+    const persist = persistStore({
+      store,
+      setStore,
+      name: "upgrade-draft",
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      serialize: JSON.stringify,
+      deserialize: JSON.parse,
+      write: async (_, value) => {
+        attempts.push(value)
+
+        if (attempts.length === 1) await first.promise
+      },
+    })
+
+    return { persist, dispose }
+  })
+
+  current.persist.setStore("text", "pending")
+  flushPersisted()
+  const saved = settlePersisted()
+  first.reject(new Error("write interrupted"))
+  await expect(saved).rejects.toThrow("Unsaved")
+  await settlePersisted()
+  expect(attempts).toEqual(['{"text":"pending"}', '{"text":"pending"}'])
+  current.dispose()
 })

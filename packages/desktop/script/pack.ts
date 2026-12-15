@@ -2,7 +2,7 @@
 import { $ } from "bun"
 import { cp, mkdir, readdir, rm } from "node:fs/promises"
 import path from "node:path"
-import { getConfig } from "../electron-builder.config"
+import { updateConfig } from "./update-config"
 import { getCurrentCli, resolveChannel } from "./utils"
 
 // Packages the built app (out/) for OPENCODE_TARGET into dist/desktop at the repository root, unsigned:
@@ -10,7 +10,11 @@ import { getCurrentCli, resolveChannel } from "./utils"
 // installer around that (signed) app. Linux: AppImage, deb and rpm. The release workflow signs afterwards.
 const dir = path.resolve(import.meta.dir, "..")
 
-const out = path.resolve(dir, "../../dist/desktop")
+const stage = process.env.RDAI_PACK_STAGE
+
+const out = stage ? path.resolve(stage, "artifacts") : path.resolve(dir, "../../dist/desktop")
+
+const dist = stage ? path.resolve(stage, "builder") : "dist"
 
 const cli = getCurrentCli()
 
@@ -31,9 +35,30 @@ const flags = [`--${os}`, `--${cli.cpu}`, "--publish", "never", "--config", "ele
 
 process.chdir(dir)
 
-await rm("dist", { recursive: true, force: true })
+const electronDist = process.env.RDAI_ELECTRON_DIST
 
-await rm(out, { recursive: true, force: true })
+if (electronDist) {
+  const version = (await Bun.file("node_modules/electron/dist/version").text()).trim()
+  const archive = `electron-v${version}-${cli.os}-${cli.cpu}.zip`
+  const sums = await Bun.file("node_modules/electron/checksums.json").json()
+  const file = path.resolve(electronDist, archive)
+  const hash = new Bun.CryptoHasher("sha256")
+
+  for await (const chunk of Bun.file(file).stream()) hash.update(chunk)
+
+  if (hash.digest("hex") !== sums[archive]) throw new Error("Electron distribution checksum failed")
+  flags.push(`-c.electronDist=${file}`)
+}
+
+if (stage) {
+  await mkdir(stage)
+  flags.push(`-c.directories.output=${dist}`)
+}
+
+if (!stage) {
+  await rm(dist, { recursive: true, force: true })
+  await rm(out, { recursive: true, force: true })
+}
 
 await mkdir(out, { recursive: true })
 
@@ -41,18 +66,18 @@ if (app) {
   // The installer uses the channel's icons; the rest of the app is already built and signed.
   await $`bun ./script/copy-icons.ts ${resolveChannel()}`
   await $`bunx electron-builder ${flags} --prepackaged ${app}`
-  await cp(`dist/${artifact("win", "exe")}`, path.join(out, artifact("win", "exe")))
+  await cp(path.join(dist, artifact("win", "exe")), path.join(out, artifact("win", "exe")))
 }
 
 if (!app && os === "linux") {
   await $`bunx electron-builder ${flags}`
-  const files = (await readdir("dist")).filter((file) => /\.(AppImage|deb|rpm)$/.test(file))
-  await Promise.all(files.map((file) => cp(path.join("dist", file), path.join(out, file))))
+  const files = (await readdir(dist)).filter((file) => /\.(AppImage|deb|rpm)$/.test(file))
+  await Promise.all(files.map((file) => cp(path.join(dist, file), path.join(out, file))))
 }
 
 if (!app && os === "mac") {
   await $`bunx electron-builder ${flags} --dir -c.mac.identity=null`
-  const parent = path.join("dist", cli.cpu === "arm64" ? "mac-arm64" : "mac")
+  const parent = path.join(dist, cli.cpu === "arm64" ? "mac-arm64" : "mac")
   const bundles = (await readdir(parent)).filter((file) => file.endsWith(".app"))
 
   if (bundles.length !== 1) throw new Error(`Expected one .app bundle in ${parent}, found ${bundles.join(", ")}`)
@@ -62,28 +87,23 @@ if (!app && os === "mac") {
 
 if (!app && os === "win") {
   await $`bunx electron-builder ${flags} --dir`
-  const unpacked = path.join("dist", cli.cpu === "arm64" ? "win-arm64-unpacked" : "win-unpacked")
+  const unpacked = path.join(dist, cli.cpu === "arm64" ? "win-arm64-unpacked" : "win-unpacked")
   await writeUpdateConfig(path.join(unpacked, "resources"))
   await cp(unpacked, path.join(out, "app"), { recursive: true })
 }
 
-// electron-builder writes resources/app-update.yml only for dmg, zip and nsis targets, not for --dir builds.
-// electron-updater reads its feed from that file and stays disabled without it, so until a RDAI feed exists the file
-// is not written at all.
+// --dir omits the updater file. Write it before signing. JSON is a YAML subset and lets
+// the packaged main process validate the same configuration without a second YAML parser.
 async function writeUpdateConfig(resources: string) {
-  const publish = getConfig().publish
+  const update = updateConfig(channel, cli.os, process.env)
 
-  if (!publish) return
+  if (!update) return
 
   const config = {
-    ...publish,
-    updaterCacheDirName: `rdai-desktop-${channel}-updater`,
+    ...update.publish,
+    updaterCacheDirName: `${update.name}-updater`,
+    publisherName: update.publisherName,
   }
 
-  await Bun.write(
-    path.join(resources, "app-update.yml"),
-    Object.entries(config)
-      .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
-      .join("\n") + "\n",
-  )
+  await Bun.write(path.join(resources, "app-update.yml"), JSON.stringify(config) + "\n")
 }

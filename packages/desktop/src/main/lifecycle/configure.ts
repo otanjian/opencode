@@ -31,11 +31,17 @@ export function configureApplication() {
 
   const build = { packaged: app.isPackaged, channel: CHANNEL }
 
-  const debug = debuggingSwitches(build, process.env.OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT,
-    app.commandLine.hasSwitch("remote-debugging-port") ? app.commandLine.getSwitchValue("remote-debugging-port") : undefined,
-    app.commandLine.hasSwitch("remote-debugging-pipe"))
+  const debug = debuggingSwitches(
+    build,
+    process.env.OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT,
+    app.commandLine.hasSwitch("remote-debugging-port")
+      ? app.commandLine.getSwitchValue("remote-debugging-port")
+      : undefined,
+    app.commandLine.hasSwitch("remote-debugging-pipe"),
+  )
 
-  for (const name of ["remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address"]) app.commandLine.removeSwitch(name)
+  for (const name of ["remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address"])
+    app.commandLine.removeSwitch(name)
 
   if (debug.pipe) app.commandLine.appendSwitch("remote-debugging-pipe")
 
@@ -47,6 +53,13 @@ export function configureApplication() {
   // Precise heap sizes need a launch switch. The debug bar's toggle starts the log without one.
   if (debugBuild(build) && memoryLogInterval(process.env.OPENCODE_DESKTOP_MEMORY_LOG) !== undefined)
     app.commandLine.appendSwitch("enable-precise-memory-info")
+
+  // Squirrel relaunches via LaunchServices without the original shell environment. A test-signed preview
+  // must stay in its own data, service and configuration directories across that restart.
+  const profile = import.meta.env.RDAI_TEST_PROFILE
+
+  if (CHANNEL === "beta" && /^rdai-beta-updates-[a-z0-9-]+$/.test(profile))
+    process.env.OPENCODE_DESKTOP_TEST_ROOT ??= path.join(app.getPath("appData"), "RDAI Verification", profile)
 
   const testRoot = createTestRoot()
   const customUserData = debugBuild(build) && !testRoot ? process.env.OPENCODE_DESKTOP_USER_DATA : undefined

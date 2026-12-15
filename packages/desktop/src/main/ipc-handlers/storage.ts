@@ -4,6 +4,7 @@ import { StorageRpcs } from "../../shared/ipc-rpc"
 import { StorageChanged } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
 import { IpcPortHandoff } from "../ipc-transport"
+import { acknowledgeFlush } from "../storage/flush"
 import { DesktopStorage } from "../storage"
 
 export const storageHandlers = StorageRpcs.toLayer(
@@ -25,6 +26,12 @@ export const storageHandlers = StorageRpcs.toLayer(
           }
 
           return revision
+        }),
+      StorageFlushed: ({ id, saved }, context) =>
+        Effect.sync(() => {
+          const sender = handoff.sender(context.client.id)
+
+          if (sender && handoff.isCurrentClient(sender, context.client.id)) acknowledgeFlush(sender.id, id, saved)
         }),
       StorageClear: ({ name }) => Effect.sync(() => storage.state.clear(name)),
       DraftsGet: ({ key }) => Effect.sync(() => storage.drafts.get(key)),

@@ -399,7 +399,7 @@ when the agent uses the tab. `close` returns true only for a tab closed now; a p
 | `BuiltinPromptGate`                                     | Work the host waits for, for at most one second, before it sends a prompt or a command         |
 | `BuiltinStore`, `BuiltinStoreFrom`                      | Window stores imported from parts of the app's own keys                                        |
 | `builtinContext(ctx)`                                   | `ctx.desktop.forceFocus`, `ctx.locale.setDirection`, `ctx.provideFor` for per-consumer contracts |
-| `builtinMainContext(ctx)`, `MainStoreFrom`, `Lifecycle` | Main stores imported from settings files or other namespaces, and `lifecycle.restart(handoff)` |
+| `builtinMainContext(ctx)`, `MainStoreFrom`, `Lifecycle` | Main stores imported from settings files or other namespaces, `lifecycle.onBeforeQuit(handler)` for deferring a user quit, and `lifecycle.restart(handoff)` |
 | `builtinCatalog(catalog)`, `BuiltinCatalog`             | Locales other than English as loaders, loaded when the user picks the locale                   |
 
 Each registry token has the same id as the public one, so the host reads every item through it. The host builds every context with the built-in members; `builtinContext` and `builtinMainContext` only type them. A plugin bundle's catalog holds every locale inline, and the host rejects a bundle whose catalog has a loader.
@@ -425,7 +425,6 @@ sequenceDiagram
   M->>M: the state moves to "checking", provider.changed()
   M-->>W: state push (an event always wins over an older snapshot)
   M-->>W: reply, output encoded
-  M-->>W: emit("check", null, window): the app menu asks this window to check
 ```
 
 - Define it in `contract.ts`. Its id is your plugin id, or `<id>.<name>`. A method without an input schema takes only optional call options: `pairing.screenActive({ signal })`, never an `undefined` placeholder.

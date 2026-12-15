@@ -14,11 +14,24 @@ const persistSaveDelay = 100
 
 const pending = new Set<() => void>()
 
+const writes = new Set<Promise<void>>()
+
+const failedWrites = new Set<() => void>()
+
 const EDITED: PersistStoreEvent = Object.freeze({ type: "edited", baseline: undefined })
 
 /** Serialize and write every store with unsaved changes now. */
 export function flushPersisted() {
   for (const save of [...pending]) save()
+}
+
+/** Before replacing the desktop app, wait for async draft encoding, chunk uploads and host acknowledgements. */
+export async function settlePersisted() {
+  for (const retry of [...failedWrites]) retry()
+  flushPersisted()
+  await Promise.all(writes)
+
+  if (failedWrites.size || pending.size || writes.size) throw new Error("Unsaved changes remain")
 }
 
 // Covers synchronous web storage. Desktop registers its own pagehide handling earlier than this
@@ -52,6 +65,12 @@ export function persistStore<T extends object>(input: {
   const initial = createPersistStoreState(init instanceof Promise ? { async: true } : { raw: init })
   const [persistState, setPersistState] = createSignal(initial.state)
   let timer: ReturnType<typeof setTimeout> | undefined
+  let revision = 0
+
+  const retry = () => {
+    failedWrites.delete(retry)
+    dispatch(EDITED)
+  }
 
   const stopSave = () => {
     clearTimeout(timer)
@@ -83,7 +102,13 @@ export function persistStore<T extends object>(input: {
     }
 
     input.sync?.[1](input.name, effect.serialized)
-    const failed = () => dispatch({ type: "write.failed", attempted: effect.serialized, fallback: effect.fallback })
+    const attempt = ++revision
+    failedWrites.delete(retry)
+
+    const failed = () => {
+      if (revision === attempt && untrack(persistState).status !== "disposed") failedWrites.add(retry)
+      dispatch({ type: "write.failed", attempted: effect.serialized, fallback: effect.fallback })
+    }
 
     // A sync localStorage view returns `false` when the value could not be stored.
     const result: unknown = input.write
@@ -93,10 +118,14 @@ export function persistStore<T extends object>(input: {
     if (result === false) return failed()
 
     if (result instanceof Promise) {
-      result.catch((error) => {
-        console.error(`[persistence] write failed for ${input.name}`, error)
-        failed()
-      })
+      const write = result
+        .catch((error) => {
+          console.error(`[persistence] write failed for ${input.name}`, error)
+          failed()
+        })
+        .finally(() => writes.delete(write))
+
+      writes.add(write)
     }
   }
 
@@ -148,6 +177,7 @@ export function persistStore<T extends object>(input: {
         : undefined
 
       stopSave()
+      failedWrites.delete(retry)
       dispatch({ type: "disposed", serialized })
     })
   }

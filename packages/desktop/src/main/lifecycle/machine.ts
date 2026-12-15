@@ -96,6 +96,17 @@ export const restoresWindows = (state: State) => state.status !== "stopping" && 
 /** Electron's `before-quit` waits for the plugins to stop first. */
 export const preventsQuit = (state: State) => state.status !== "handing-off" && state.status !== "quitting"
 
+/** Squirrel can close the windows after the handoff has already settled. Both native event orders must pass. */
+export function beforeQuit(state: State, preparing: boolean) {
+  if (!preventsQuit(state)) return "allow"
+
+  if (preparing) return "hold"
+
+  if (state.status === "running") return "request"
+
+  return isQuitting(state) ? "stop" : "notice"
+}
+
 /**
  * On macOS the app outlives its windows, except during a quit: Electron emits `window-all-closed` instead of `will-quit`
  * when it lost track of one, so finish it.

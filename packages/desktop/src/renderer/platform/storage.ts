@@ -2,12 +2,13 @@ import {
   createDraftStore,
   createNamespaceStorage,
   flushPersisted,
+  settlePersisted,
   type NamespaceStorage,
   type Platform,
 } from "@opencode/app/desktop"
 import { getOwner, onCleanup } from "solid-js"
 import type { ElectronAPI } from "../api-types"
-import { onBeforeDispose } from "../ipc-client"
+import { listen, onBeforeDispose, send } from "../ipc-client"
 import {
   createDesktopStorageState,
   selectOpenedNamespace,
@@ -65,6 +66,18 @@ export function createDesktopStorage(api: ElectronAPI) {
     return Promise.all(selectOpenedNamespaces(state).map((namespace) => namespace.flush()))
   }
 
+  const flushForUpdate = async () => {
+    await settlePersisted()
+    await Promise.all(selectOpenedNamespaces(state).map((namespace) => namespace.flush(true)))
+  }
+
+  const stopFlush = listen("StorageFlush", ({ id }) => {
+    void flushForUpdate().then(
+      () => send("StorageFlushed", { id, saved: true }),
+      () => send("StorageFlushed", { id, saved: false }),
+    )
+  })
+
   const stopStoreChanged = api.onStoreChanged((name, insert, remove, revision) =>
     dispatch({ type: "store.changed", name, insert, remove, revision }),
   )
@@ -78,6 +91,7 @@ export function createDesktopStorage(api: ElectronAPI) {
   if (getOwner()) {
     onCleanup(() => {
       stopStoreChanged()
+      stopFlush()
       dispatch({ type: "disposed" })
     })
   }

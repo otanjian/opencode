@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { dialog } from "electron"
 import { Effect, Exit, Schema, Scope } from "effect"
@@ -8,20 +8,25 @@ import { Updater } from "@opencode/plugin/gui/updater"
 import { UpdaterPreferences } from "./contract"
 import { logContext } from "./log"
 import { make } from "./machine"
+import { updateFeed } from "./source"
 
 const setup: Plugin.MainSetup = async (ctx) => {
   const builtin = builtinMainContext(ctx)
   const build = ctx.app
   const lifecycle = builtin.lifecycle
-  // electron-updater reads its feed from app-update.yml. Distro packages that update the app themselves (such as the
-  // AUR's opencode-desktop-bin) delete it, and every check would then fail.
-  const enabled = build.packaged && existsSync(join(process.resourcesPath, "app-update.yml"))
+  const config = join(process.resourcesPath, "app-update.yml")
+
+  const feed =
+    build.packaged && existsSync(config)
+      ? updateFeed(readFileSync(config, "utf8"), build.channel, process.platform)
+      : undefined
   // Holds no resources, so it needs no cleanup.
+
   const context = logContext(ctx.log.write)
   const runPromise = Effect.runPromiseWith(context)
   const runFork = Effect.runForkWith(context)
 
-  if (build.packaged && !enabled) runFork(Effect.logInfo("auto updater disabled, app-update.yml is missing"))
+  if (build.packaged && !feed) runFork(Effect.logInfo("auto updater disabled, app-update.yml is missing or invalid"))
 
   // The update main staged for the next start; stored before in the updater's settings file.
   const ready = builtin.storage.store("ready", {
@@ -43,30 +48,36 @@ const setup: Plugin.MainSetup = async (ctx) => {
     initial: false,
   })
 
-  const publishPreferences = { changed: () => {} }
+  const publish = { changed: () => {}, percent: 0, quitting: false }
+  const platform = await loadPlatform()
 
-  // electron-updater loads only in packaged builds with a feed, after the first window is up.
-  const platform = enabled
-    ? await import("./platform").then((module) =>
-        runPromise(
-          module.make(build.channel, {
-            installOnQuit: installOnQuit.value,
-            onQuitPendingChanged: () => publishPreferences.changed(),
-          }),
-        ),
-      )
-    : undefined
+  async function loadPlatform() {
+    if (!feed) return
+    const module = await import("./platform")
+
+    if (ctx.signal.aborted) return
+
+    return runPromise(
+      module.make(feed, {
+        signal: ctx.signal,
+        runAfter: () => !publish.quitting,
+        progress: (percent) => {
+          if (percent === publish.percent) return
+          publish.percent = percent
+          publish.changed()
+        },
+      }),
+    )
+  }
 
   if (ctx.signal.aborted) return
   const scope = Scope.makeUnsafe()
   ctx.onCleanup(() => runPromise(Scope.close(scope, Exit.void)))
-  const publish = { changed: () => {} }
 
   const preferences = ctx.provide(UpdaterPreferences, {
     state: () => ({
       autoCheck: autoCheck.value,
       installOnQuit: installOnQuit.value,
-      pendingQuitInstall: platform?.isPendingQuitInstall() ?? false,
     }),
     setAutoCheck: (value) => {
       autoCheck.set(value)
@@ -74,12 +85,9 @@ const setup: Plugin.MainSetup = async (ctx) => {
     },
     setInstallOnQuit: (value) => {
       installOnQuit.set(value)
-      platform?.setInstallOnQuit(value)
       preferences.changed()
     },
   })
-
-  publishPreferences.changed = () => preferences.changed()
 
   const updater = await runPromise(
     make({
@@ -101,13 +109,41 @@ const setup: Plugin.MainSetup = async (ctx) => {
     }).pipe(Scope.provide(scope)),
   )
 
+  if (ctx.signal.aborted) return
+
   const provider = ctx.provide(Updater, {
-    state: () => updater.state(),
+    state: () => {
+      const state = updater.state()
+
+      return state.status === "downloading" ? { ...state, percent: publish.percent } : state
+    },
     check: () => runPromise(updater.check),
     install: () => runPromise(updater.install),
   })
 
   publish.changed = () => provider.changed()
+
+  const notifyFailure = (error: Error) => {
+    publish.quitting = false
+    runFork(Effect.logWarning("update install deferred", { message: error.message }))
+    void dialog.showMessageBox({
+      type: "warning",
+      title: ctx.t("dialog.checkFailed.title"),
+      message: error.message,
+    })
+  }
+
+  ctx.onCleanup(
+    lifecycle.onBeforeQuit(() => {
+      if (publish.quitting || updater.state().status === "installing") return true
+
+      if (!installOnQuit.value || updater.state().status !== "ready") return false
+      publish.quitting = true
+      void runPromise(updater.install).catch(notifyFailure)
+
+      return true
+    }),
+  )
 
   const show = Effect.gen(function* () {
     const state = yield* updater.check
@@ -151,9 +187,7 @@ const setup: Plugin.MainSetup = async (ctx) => {
 
     // A failed install returns the updater to ready, so the user can retry from the menu.
     if (response.response === 0)
-      yield* updater.install.pipe(
-        Effect.catch((error) => Effect.logWarning("update install failed", { message: error.message })),
-      )
+      yield* updater.install.pipe(Effect.catch((error) => Effect.sync(() => notifyFailure(error))))
   })
 
   ctx.add(
@@ -163,13 +197,9 @@ const setup: Plugin.MainSetup = async (ctx) => {
       id: "check",
       label: ctx.t("menu.check"),
       after: "about",
-      enabled: () => enabled,
-      run(window) {
-        // Beta builds check in the focused window, which reports the result in-app.
-        if (build.channel !== "beta") return void runFork(show)
-
-        if (window) provider.emit("check", null, window.id)
-      },
+      enabled: () => !!feed,
+      // The enterprise login screen has no in-app toast host. Menu checks must answer there too.
+      run: () => void runFork(show),
     }),
   )
 }

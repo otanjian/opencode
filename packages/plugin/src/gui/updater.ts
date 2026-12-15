@@ -6,7 +6,7 @@ import { Ipc } from "./core.js"
  * - `disabled`: this build does not update itself.
  * - `idle`: no check has run yet.
  * - `checking`: a check is running.
- * - `downloading`: `version` is downloading.
+ * - `downloading`: `version` is downloading. Optional `percent` is the current transfer progress from 0 to 100.
  * - `ready`: `version` is staged; `install` restarts into it.
  * - `download-required`: `version` needs a manual download; `install` opens it.
  * - `up-to-date`: the last check found nothing newer.
@@ -17,7 +17,11 @@ export const UpdaterState = Schema.Union([
   Schema.Struct({ status: Schema.Literal("disabled") }),
   Schema.Struct({ status: Schema.Literal("idle") }),
   Schema.Struct({ status: Schema.Literal("checking") }),
-  Schema.Struct({ status: Schema.Literal("downloading"), version: Schema.String }),
+  Schema.Struct({
+    status: Schema.Literal("downloading"),
+    version: Schema.String,
+    percent: Schema.optional(Schema.Number),
+  }),
   Schema.Struct({ status: Schema.Literal("ready"), version: Schema.String }),
   Schema.Struct({ status: Schema.Literal("download-required"), version: Schema.String }),
   Schema.Struct({ status: Schema.Literal("up-to-date") }),
@@ -36,9 +40,5 @@ export const Updater = Ipc.define({
     check: { output: UpdaterState },
     /** Restarts into a staged update, or opens the installer download. */
     install: {},
-  },
-  events: {
-    /** The app menu asks the focused window to check with in-app feedback (beta builds). */
-    check: Schema.Null,
   },
 })

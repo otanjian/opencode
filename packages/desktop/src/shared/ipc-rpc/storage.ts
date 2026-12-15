@@ -16,6 +16,10 @@ export const StorageUpdate = Rpc.make("StorageUpdate", {
   success: Schema.Number,
 })
 
+export const StorageFlushed = Rpc.make("StorageFlushed", {
+  payload: { id: Schema.String, saved: Schema.Boolean },
+})
+
 export const StorageClear = Rpc.make("StorageClear", { payload: { name: Schema.String } })
 
 export const DraftsGet = Rpc.make("DraftsGet", {
@@ -43,6 +47,7 @@ export const DraftsGetBlob = Rpc.make("DraftsGetBlob", {
 export const StorageRpcs = RpcGroup.make(
   StorageItems,
   StorageUpdate,
+  StorageFlushed,
   StorageClear,
   DraftsGet,
   DraftsSet,

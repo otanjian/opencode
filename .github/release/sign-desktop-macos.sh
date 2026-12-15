@@ -9,17 +9,31 @@
 out=$1
 shift
 mkdir -p "$out"
-apps=$(mktemp -d)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+apps="$scratch/apps"
+mkdir -p "$apps"
 identity=- timestamp=--timestamp=none
 zip_level=() dmg_level=() preview=false
 case "$OPENCODE_CHANNEL" in dev | beta) preview=true ;; esac
 if [ "$preview" = true ]; then zip_level=(--zlibCompressionLevel 1) dmg_level=(-imagekey zlib-level=1); fi
 if ! dry_run; then
-  identity=$(security find-identity -v -p codesigning build.keychain | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)
+  identity=$(security find-identity -v -p codesigning "${RDAI_MAC_KEYCHAIN:-build.keychain}" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)
   [ -n "$identity" ] || die "Developer ID Application identity not found"
   timestamp=--timestamp
+elif [ -n "${RDAI_TEST_IDENTITY:-}" ]; then
+  [ "$preview" = true ] && [ -n "${RDAI_MAC_KEYCHAIN:-}" ] || die "Test signing requires a preview and an isolated keychain"
+  identity=$RDAI_TEST_IDENTITY
 fi
 sign() {
+  if dry_run && [ "$identity" != - ]; then
+    codesign --force "$timestamp" --keychain "$RDAI_MAC_KEYCHAIN" --entitlements "$2" --sign "$identity" "$1"
+    return
+  fi
+  if ! dry_run && [ -n "${RDAI_MAC_KEYCHAIN:-}" ]; then
+    codesign --force "$timestamp" --keychain "$RDAI_MAC_KEYCHAIN" --options runtime --entitlements "$2" --sign "$identity" "$1"
+    return
+  fi
   codesign --force "$timestamp" --options runtime --entitlements "$2" --sign "$identity" "$1"
 }
 bundle() {
@@ -38,7 +52,7 @@ for tarball in "$@"; do
   app=$(bundle "$arch")
 
   # Every nested Mach-O file and bundle, deepest first, then the app itself.
-  list=$(mktemp)
+  list="$scratch/sign-$arch"
   {
     find "$app/Contents" -type f -print0 | while IFS= read -r -d '' file; do
       case "$(file -b --mime-type "$file")" in application/x-mach-binary*) printf '%s\n' "$file" ;; esac
@@ -59,12 +73,17 @@ for tarball in "$@"; do
 done
 
 if ! dry_run; then
-  key=$(mktemp)
-  printf '%s\n' "$APPLE_NOTARY_KEY" > "$key"
   ditto -c -k --sequesterRsrc "$apps" "$apps.zip"
-  xcrun notarytool submit "$apps.zip" --key "$key" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" \
-    --wait --timeout 60m --output-format json > "$apps.json"
-  rm -f "$key"
+  if [ -n "${RDAI_NOTARY_PROFILE:-}" ]; then
+    xcrun notarytool submit "$apps.zip" --keychain-profile "$RDAI_NOTARY_PROFILE" \
+      --wait --timeout 60m --output-format json > "$apps.json"
+  else
+    key="$scratch/notary.p8"
+    printf '%s\n' "$APPLE_NOTARY_KEY" > "$key"
+    xcrun notarytool submit "$apps.zip" --key "$key" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" \
+      --wait --timeout 60m --output-format json > "$apps.json"
+    rm -f "$key"
+  fi
   cat "$apps.json"
   [ "$(jq -r .status "$apps.json")" = Accepted ] || die "Notarization was not accepted"
 fi
@@ -79,7 +98,8 @@ for dir in "$apps"/*; do
     spctl --assess --type execute --verbose=2 "$app"
   fi
   ditto -c -k ${zip_level[@]+"${zip_level[@]}"} --sequesterRsrc --keepParent "$app" "$out/opencode-desktop-mac-$arch.zip"
-  staging=$(mktemp -d)
+  staging="$scratch/dmg-$arch"
+  mkdir -p "$staging"
   ditto "$app" "$staging/$name"
   ln -s /Applications "$staging/Applications"
   hdiutil create -volname "${name%.app}" -srcfolder "$staging" -fs HFS+ -format UDZO ${dmg_level[@]+"${dmg_level[@]}"} -ov "$out/opencode-desktop-mac-$arch.dmg"

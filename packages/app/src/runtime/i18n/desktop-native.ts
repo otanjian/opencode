@@ -327,6 +327,11 @@ export const DESKTOP_NATIVE_ENGLISH = {
     "Your sessions, terminals and MCP servers keep going after you quit. You can change this anytime in Settings > General.",
   "desktop.backgroundNotice.quit": "Quit",
   "desktop.backgroundNotice.openSettings": "Open Settings",
+  "desktop.upgrade.busy": "Wait for running tasks to finish, then retry the update.",
+  "desktop.upgrade.unavailable": "Could not confirm that local tasks are idle. Reconnect and retry the update.",
+  "desktop.upgrade.unsaved": "Could not save all changes or create a backup. Check disk space and retry the update.",
+  "desktop.upgrade.recovery":
+    "Could not open the upgraded data. The original files and any backups were kept. Check disk space or use the recovery instructions for {{directory}}.",
 
   "desktop.rsm.callback.complete": "Signed in. You can close this tab and return to {{product}}.",
   "desktop.rsm.callback.title": "Sign-in successful",

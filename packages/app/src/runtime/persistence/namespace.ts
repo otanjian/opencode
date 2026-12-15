@@ -18,7 +18,7 @@ export type NamespaceDriver = {
 
 export type NamespaceStorage = AsyncStorage & {
   /** Write every queued change now. Resolves when the driver has accepted it. */
-  flush(): Promise<void>
+  flush(strict?: boolean): Promise<void>
   /** Apply a change another window made at `revision`, unless this window already holds something newer. */
   accept(insert: Record<string, string>, remove: string[], revision: number): void
 }
@@ -114,10 +114,12 @@ export function createNamespaceStorage(driver: NamespaceDriver, name: string): N
     get length() {
       return storage.getLength()
     },
-    flush: () => {
+    flush: async (strict) => {
       dispatch({ type: "flush" })
+      await Promise.all(requests)
 
-      return Promise.all(requests).then(() => undefined)
+      if (strict && Array.from(state.entries.values()).some((entry) => entry.status !== "synced"))
+        throw new Error(`Unsaved changes in ${name}`)
     },
     accept: (insert, remove, revision) => dispatch({ type: "remote", insert, remove, revision }),
   }

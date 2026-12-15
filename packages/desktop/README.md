@@ -11,6 +11,9 @@ bun dev
 
 ## Build
 
+For RDAI signed installers, differential updates, Gitea promotion and data recovery, see the
+[RDAI Desktop release guide](./RELEASE-RDAI.md).
+
 `bun run build` prepares `resources/` (icons, metainfo and the bundled CLI) and builds the app into `out/`.
 `bun run pack` then packages it, unsigned, into `dist/desktop/` at the repository root: a `.app` tarball on macOS,
 the unpacked app on Windows, and AppImage/deb/rpm on Linux. The release workflow signs and notarizes afterwards.

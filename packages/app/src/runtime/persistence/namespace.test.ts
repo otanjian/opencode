@@ -302,3 +302,14 @@ describe("namespace storage", () => {
     expect(await storage.getItem("tabs")).toBe("[1]")
   })
 })
+
+test("strict installation flush reports a failed batch and retains it for retry", async () => {
+  const h = host()
+  const storage = createNamespaceStorage(h.driver, "update")
+  h.setFail(true)
+  await storage.setItem("project", "saved")
+  await expect(storage.flush(true)).rejects.toThrow("Unsaved")
+  h.setFail(false)
+  await storage.flush(true)
+  expect(h.data.get("update")?.get("project")).toBe("saved")
+})

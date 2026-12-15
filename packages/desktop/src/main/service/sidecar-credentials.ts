@@ -32,12 +32,20 @@ export function ready(data: Data): ServerReadyData {
   return { url: data.url }
 }
 
-/** The Basic credential for a request to the sidecar origin, or undefined for any other URL. */
 const enterpriseCredentials = new Map<string, Data>()
 
 export function enterprise(url: string, password?: string) {
   if (password) enterpriseCredentials.set(url, { url, password })
   else enterpriseCredentials.delete(url)
+}
+
+/** Desktop-owned connections only. External servers continue independently of a desktop restart. */
+export function connected() {
+  const servers = [...enterpriseCredentials.values()]
+
+  if (current) servers.push(current)
+
+  return servers
 }
 
 export function rendererAuthorization(url: string) {

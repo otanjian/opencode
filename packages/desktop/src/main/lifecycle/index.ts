@@ -11,14 +11,13 @@ import { sendMenuCommand } from "../native/menu"
 import { onNativeTranslations } from "../native/translations"
 import { DesktopStorage } from "../storage"
 import { safeWebContentsOrigin } from "../windows/state"
-import { getLastFocusedWindow, getMainWindows, mainWindows } from "../windows"
+import { getLastFocusedWindow, getMainWindows, getRendererWindows, mainWindows } from "../windows"
 import type { Scope } from "@opencode/plugin/gui/host"
 import { marks } from "./marks"
 import { createBackgroundNotice } from "./background-notice"
 import {
+  beforeQuit,
   createDriver,
-  isQuitting,
-  preventsQuit,
   quitsWhenAllWindowsClosed,
   restoresWindows,
   type Handoff,
@@ -37,6 +36,7 @@ export interface Interface {
    * handoff fails, the stopped plugins start again before the promise rejects.
    */
   readonly restart: (keep: Scope, handoff?: Handoff) => Promise<void>
+  readonly onBeforeQuit: (handler: () => boolean) => () => void
   readonly createWindow: () => BrowserWindow
   readonly openSettingsWindow: (url?: string) => BrowserWindow
   readonly restoreWindows: () => BrowserWindow[]
@@ -48,6 +48,7 @@ const runtime = Layer.effect(
   Service,
   Effect.gen(function* () {
     const shutdown = yield* Shutdown.Service
+    const storage = yield* DesktopStorage.Service
     const context = yield* Effect.context()
     const runFork = Effect.runForkWith(context)
     const runPromise = Effect.runPromiseWith(context)
@@ -163,15 +164,20 @@ const runtime = Layer.effect(
       },
     })
 
-    const beforeQuit = (event: Event) => {
-      // Only a quit the user starts gets the notice: relaunches, update handoffs and OS signals are already stopping.
-      if (!isQuitting(driver.state()) && notice.holdsQuit()) {
-        event.preventDefault()
+    const quitHandlers = new Set<() => boolean>()
+    let preparing = false
 
-        return
-      }
+    const handleQuit = (event: Event) => {
+      const result = beforeQuit(driver.state(), preparing)
 
-      if (preventsQuit(driver.state())) event.preventDefault()
+      if (result !== "allow") event.preventDefault()
+
+      if (result === "hold") return
+
+      if ((result === "request" || result === "notice") && notice.holdsQuit()) return
+
+      if (result === "request" && Array.from(quitHandlers).some((hold) => hold())) return
+
       driver.dispatch({ type: "before.quit" })
     }
 
@@ -212,7 +218,7 @@ const runtime = Layer.effect(
 
     app.on("second-instance", secondInstance)
     app.on("open-url", openUrl)
-    app.on("before-quit", beforeQuit)
+    app.on("before-quit", handleQuit)
     app.on("will-quit", willQuit)
     app.on("child-process-gone", childProcessGone)
     app.on("render-process-gone", renderProcessGone)
@@ -231,7 +237,7 @@ const runtime = Layer.effect(
       Effect.sync(() => {
         app.off("second-instance", secondInstance)
         app.off("open-url", openUrl)
-        app.off("before-quit", beforeQuit)
+        app.off("before-quit", handleQuit)
         app.off("will-quit", willQuit)
         app.off("child-process-gone", childProcessGone)
         app.off("render-process-gone", renderProcessGone)
@@ -248,7 +254,31 @@ const runtime = Layer.effect(
       relaunch,
       deepLinks,
       state: driver.state,
-      restart: driver.restart,
+      async restart(keep, handoff) {
+        if (!handoff) return driver.restart(keep)
+
+        if (preparing || driver.state().status !== "running") throw new Error("Restart already in progress")
+        preparing = true
+        const windows = getRendererWindows()
+        const enabled = windows.filter((win) => win.isEnabled())
+
+        try {
+          const { prepareInstallation } = await import("./installation")
+          enabled.forEach((win) => win.setEnabled(false))
+          await prepareInstallation(windows, storage.flushForUpdate, () => driver.restart(keep, handoff))
+        } catch (error) {
+          preparing = false
+          enabled.forEach((win) => {
+            if (!win.isDestroyed()) win.setEnabled(true)
+          })
+          throw error
+        }
+      },
+      onBeforeQuit(handler) {
+        quitHandlers.add(handler)
+
+        return () => void quitHandlers.delete(handler)
+      },
       createWindow,
       openSettingsWindow,
       restoreWindows: () => {

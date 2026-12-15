@@ -1,6 +1,8 @@
 // Imported first so its evaluation stamps the moment Electron handed control to this module.
 import { marks } from "./lifecycle/marks"
-import { app } from "electron"
+import { existsSync } from "node:fs"
+import path from "node:path"
+import { app, dialog } from "electron"
 import { acquireApplicationLock, configureApplication } from "./lifecycle/configure"
 import { captureLaunchLinks } from "./lifecycle/launch-links"
 import { startSidecarProbe } from "./service/sidecar-probe"
@@ -22,6 +24,25 @@ if (acquireApplicationLock()) {
   // module graph evaluates on the same thread Chromium needs to finish initialising.
   void app.whenReady().then(async () => {
     marks.ready = Date.now()
+
+    if (app.isPackaged && existsSync(path.join(process.resourcesPath, "app-update.yml"))) {
+      const root = app.getPath("userData")
+      const { openUpgrade, serviceDatabase, backupDirectory } = await import("./storage/upgrade")
+
+      try {
+        await openUpgrade(root, app.getVersion(), serviceDatabase())
+      } catch (error) {
+        console.error("Failed to prepare desktop data", error)
+        const { nativeT } = await import("./native/translations")
+        dialog.showErrorBox(
+          app.getName(),
+          nativeT("desktop.upgrade.recovery", { directory: path.join(root, backupDirectory) }),
+        )
+
+        return app.exit(1)
+      }
+    }
+
     registerStorageSnapshotHandler()
     createEarlyWindow()
     marks.window = Date.now()

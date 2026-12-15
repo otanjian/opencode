@@ -99,6 +99,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     get entries() {
       return [
         { id: "settings-release-notes", title: ctx.t("releaseNotes.title") },
+        { id: "settings-auto-check", title: ctx.t("autoCheck.title") },
         { id: "settings-install-on-quit", title: ctx.t("installOnQuit.title") },
         { id: "settings-check-updates", title: ctx.t("check.title") },
       ]
@@ -119,10 +120,6 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   })
 
   ctx.add(Command, (): Command => ({ id: "check", title: ctx.t("menu.check"), hidden: true, run: () => act("check") }))
-
-  // Beta builds answer the app menu's Check for Updates in the focused window instead of a native dialog. The
-  // listener follows main's updater across restarts.
-  updater.on("check", () => act("check"))
 }
 
 /**
@@ -175,6 +172,7 @@ function whatsNew(ctx: SetupContext<typeof definition>) {
     const { loadWhatsNewHighlights } = await import("./whats-new")
 
     const highlights = await loadWhatsNewHighlights({
+      desktop: !!ctx.desktop,
       previous: effect.previousVersion,
       current: effect.version,
       signal: controller.signal,

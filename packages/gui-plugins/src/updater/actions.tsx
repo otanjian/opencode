@@ -63,7 +63,7 @@ export async function check(ctx: Context, client: Client) {
         ],
       })
     case "error":
-      return void showToast({ title: ctx.t("common.requestFailed"), description: state.message })
+      return void showToast({ title: ctx.t("common.requestFailed"), description: ctx.t("dialog.checkFailed.message") })
   }
 }
 

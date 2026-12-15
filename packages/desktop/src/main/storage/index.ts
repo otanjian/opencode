@@ -75,6 +75,12 @@ export function make(filename: string, onError?: (error: unknown) => void) {
       state.flush()
       drafts.flush()
     },
+    flushForUpdate() {
+      const saved = state.flush()
+      const documents = drafts.flush()
+
+      if (!saved || !documents) throw new Error("Desktop storage is still pending")
+    },
     close() {
       state.close()
       drafts.close()

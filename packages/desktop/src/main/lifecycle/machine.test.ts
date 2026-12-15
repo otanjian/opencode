@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Scope } from "@opencode/plugin/gui/host"
 import {
+  beforeQuit,
   endsApp,
   initialState,
   isQuitting,
@@ -10,6 +11,7 @@ import {
   restoresWindows,
   transition,
   type Event,
+  type RejectReason,
   type Reply,
   type State,
   type Transition,
@@ -38,7 +40,13 @@ describe("app lifecycle machine", () => {
     const second = reply()
     const error = new Error("install failed")
 
-    const steps: { event: Event; state: State["status"]; commands: unknown[]; quitting: boolean; kept?: Scope }[] = [
+    const steps: {
+      event: Event
+      state: State["status"]
+      commands: Transition["commands"]
+      quitting: boolean
+      kept?: Scope
+    }[] = [
       {
         event: { type: "restart.requested", keep, handoff, reply: first },
         state: "suspending",
@@ -99,7 +107,11 @@ describe("app lifecycle machine", () => {
     const result = row.events.reduce<Transition>(
       (state, type) => {
         // Electron asks before it emits: the quit is never held while the handoff runs or after it succeeded.
-        if (type === "before.quit") expect(preventsQuit(state.state)).toBe(false)
+        if (type === "before.quit") {
+          expect(preventsQuit(state.state)).toBe(false)
+          expect(beforeQuit(state.state, true)).toBe("allow")
+        }
+
         const next = transition(state.state, type === "before.quit" ? { type } : { type, attempt: 1 })
 
         return { state: next.state, commands: [...state.commands, ...next.commands] }
@@ -110,6 +122,13 @@ describe("app lifecycle machine", () => {
     expect(result.state).toEqual({ status: "quitting" })
     expect(result.commands).toEqual([{ type: "resolve", reply: caller }])
     expect(transition(result.state, { type: "will.quit" }).commands).toEqual([])
+  })
+
+  test("a user quit can request an install only before update preparation starts", () => {
+    expect(beforeQuit(initialState(), false)).toBe("request")
+    expect(beforeQuit(initialState(), true)).toBe("hold")
+    const stopping = transition(initialState(), { type: "before.quit" }).state
+    expect(beforeQuit(stopping, false)).toBe("stop")
   })
 
   test("a restart without a handoff relaunches once the other plugins stopped", () => {
@@ -164,7 +183,7 @@ describe("app lifecycle machine", () => {
       reason: { kind: "failed", error: "failed" },
       stale: { type: "plugins.resumed", attempt: 1 },
     },
-  ] satisfies { phase: string; events: Event[]; reason: unknown; stale: Event }[]
+  ] satisfies { phase: State["status"]; events: Event[]; reason: RejectReason; stale: Event }[]
 
   const quits = [
     { quit: { type: "exit.requested", mode: "quit" }, state: { status: "stopping", attempt: 2, exit: "quit" } },
@@ -247,7 +266,7 @@ describe("app lifecycle machine", () => {
     },
     { phase: "stopping", events: [{ type: "exit.requested", mode: "quit" }], kind: "quitting" },
     { phase: "quitting", events: [{ type: "will.quit" }], kind: "quitting" },
-  ] satisfies { phase: State["status"]; events: Event[]; kind: string }[])(
+  ] satisfies { phase: State["status"]; events: Event[]; kind: "busy" | "quitting" }[])(
     "a second restart while $phase is rejected and changes nothing",
     (row) => {
       const events: Event[] =

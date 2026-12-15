@@ -20,6 +20,6 @@ export { createDraftStore } from "./runtime/persistence/drafts"
 
 export { createNamespaceStorage, type NamespaceStorage } from "./runtime/persistence/namespace"
 
-export { flushPersisted } from "./runtime/persistence/persist"
+export { flushPersisted, settlePersisted } from "./runtime/persistence/persist"
 
 export { usePluginServers } from "./runtime/plugin/servers"

@@ -45,6 +45,9 @@ export default defineConfig(({ command }) => {
       define: {
         // Local renderer/server mode still uses the dev application identity and updater policy.
         "import.meta.env.OPENCODE_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),
+        "import.meta.env.RDAI_TEST_PROFILE": JSON.stringify(
+          channel === "beta" && process.env.RDAI_TEST_IDENTITY ? process.env.RDAI_UPDATE_FEED : "",
+        ),
         "import.meta.env.OPENCODE_RSM_DESKTOP": JSON.stringify(process.env.OPENCODE_RSM_DESKTOP === "1"),
       },
       build: {
@@ -109,6 +112,7 @@ export default defineConfig(({ command }) => {
       define: {
         "import.meta.env.OPENCODE_VERSION": JSON.stringify(process.env.OPENCODE_VERSION),
         "import.meta.env.VITE_OPENCODE_CHANNEL": JSON.stringify(channel),
+        "import.meta.env.RDAI_RELEASE_NOTES": JSON.stringify(process.env.RDAI_RELEASE_NOTES ?? ""),
         "import.meta.env.OPENCODE_TEST_ONBOARDING": JSON.stringify(
           command === "serve" && process.env.OPENCODE_TEST_ONBOARDING === "1",
         ),

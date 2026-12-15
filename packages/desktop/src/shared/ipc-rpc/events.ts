@@ -39,6 +39,10 @@ export class WindowZoomChanged extends Schema.TaggedClass<WindowZoomChanged>()("
   level: Schema.Literals(desktopZoomLevels),
 }) {}
 
+export class StorageFlush extends Schema.TaggedClass<StorageFlush>()("StorageFlush", {
+  id: Schema.String,
+}) {}
+
 // Another window wrote to a storage namespace; recipients refresh their in-memory copy.
 export class StorageChanged extends Schema.TaggedClass<StorageChanged>()("StorageChanged", {
   name: Schema.String,
@@ -109,6 +113,7 @@ export const DesktopEvent = Schema.Union([
   WindowPinchZoomChanged,
   WindowZoomChanged,
   StorageChanged,
+  StorageFlush,
   PluginState,
   PluginEvent,
   PluginAvailable,

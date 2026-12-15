@@ -22,7 +22,7 @@ function mainAction(state: UpdaterState | undefined) {
     case "checking":
       return { label: "action.checking" as const }
     case "downloading":
-      return { label: "action.downloading" as const }
+      return { label: "action.downloading" as const, percent: state.percent }
     case "ready":
       return { label: "action.installRestart" as const, run: "install" as const }
     case "download-required":

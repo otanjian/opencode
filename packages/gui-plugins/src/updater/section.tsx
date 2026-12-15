@@ -8,6 +8,7 @@ import type en from "./i18n/en"
 /** The one update action the row offers: its label, a description replacing the row's own, and whether it runs now. */
 export type UpdatesAction = {
   readonly label: keyof typeof en
+  readonly percent?: number
   readonly description?: keyof typeof en
   readonly run?: string
 }
@@ -72,13 +73,7 @@ export default function UpdatesSection(props: {
             <ui.SettingsRow
               id="settings-install-on-quit"
               title={ctx.t("installOnQuit.title")}
-              description={ctx.t(
-                !props.updaterDisabled?.() &&
-                  !client().state()?.installOnQuit &&
-                  client().state()?.pendingQuitInstall
-                  ? "installOnQuit.pendingMac"
-                  : "installOnQuit.description",
-              )}
+              description={ctx.t("installOnQuit.description")}
             >
               <ui.Switch
                 label={ctx.t("installOnQuit.title")}
@@ -99,6 +94,7 @@ export default function UpdatesSection(props: {
       >
         <ui.Button disabled={!props.action().run} onClick={() => props.run()}>
           {ctx.t(props.action().label)}
+          <Show when={props.action().percent !== undefined}>{` ${props.action().percent}%`}</Show>
         </ui.Button>
       </ui.SettingsRow>
 

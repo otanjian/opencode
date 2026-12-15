@@ -100,3 +100,25 @@ describe("write-behind", () => {
     expect(batches).toEqual([])
   })
 })
+
+test("a failed synchronous update flush returns false until all rows have committed", () => {
+  const persisted = new Map<string, string>()
+  let writable = false
+
+  const writer = createWriteBehind<string>({
+    delay: 1000,
+    onError: () => {},
+    write: (batch) => {
+      if (!writable) throw new Error("disk full")
+      batch.forEach((value, id) => persisted.set(id, value))
+    },
+  })
+
+  writer.set("draft", "current")
+  expect(writer.flush()).toBe(false)
+  expect(persisted.size).toBe(0)
+  writable = true
+  expect(writer.flush()).toBe(true)
+  expect(persisted.get("draft")).toBe("current")
+  writer.close()
+})
