@@ -22,6 +22,25 @@ const feed = updateFeed(JSON.stringify(config), "prod", "darwin")!
 
 const file = { url: updateURL("0.0.4", "mac-arm64", "zip"), sha512: "A".repeat(86) + "==", size: 256 }
 
+test("app-signed updates require a trusted signature even for a valid URL and hash", () => {
+  const settings = { ...config, rdaiSignature: "ed25519" }
+  const mac = updateFeed(JSON.stringify(settings), "prod", "darwin")!
+  expect(mac.appSigned).toBe(true)
+  expect(updateFeed(JSON.stringify(settings), "prod", "win32")?.appSigned).toBe(true)
+
+  for (const flags of [
+    { publisherName: "Example" },
+    { url: config.url.replace("/stable/", "/stable-qa/") },
+    { rdaiSignature: "none" },
+  ])
+    expect(updateFeed(JSON.stringify({ ...settings, ...flags }), "prod", "win32")).toBeUndefined()
+
+  for (const signature of [undefined, "", Buffer.alloc(64).toString("base64")]) {
+    const info = { version: "0.0.4", files: [file], releaseNotes: "text", signature }
+    expect(() => selectUpdate(mac, info, "arm64")).toThrow("signature")
+  }
+})
+
 const manual = JSON.stringify({
   provider: "rdai-manual",
   url: "https://183.251.94.94:2223/desktop/manifests/downloads.json",

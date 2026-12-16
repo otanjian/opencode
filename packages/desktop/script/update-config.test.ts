@@ -16,6 +16,27 @@ test("the publisher and desktop updater trust the same distribution IP certifica
   expect("sha256/" + createHash("sha256").update(cert.raw).digest("base64")).toBe(releaseFingerprint)
 })
 
+test("app-signed updates are explicit and only use the production feed", () => {
+  const signed = { OPENCODE_VERSION: "0.0.3", RDAI_APP_SIGNED: "1", RDAI_UPDATE_FEED: env.RDAI_UPDATE_FEED }
+
+  for (const os of ["darwin", "win32"]) {
+    expect(packagedUpdateConfig("prod", os, signed)).toMatchObject({
+      provider: "generic",
+      rdaiSignature: "ed25519",
+      url: releaseServer + "/updates/stable/",
+      updaterCacheDirName: "rdai-desktop-prod-updater",
+    })
+
+    for (const flags of [
+      { RDAI_UPDATE_FEED: "" },
+      { RDAI_UPDATE_FEED: "rdai-stable-updates-qa" },
+      { RDAI_MANUAL_UPDATES: "1" },
+      { RDAI_WINDOWS_PUBLISHER: "Example" },
+    ])
+      expect(() => packagedUpdateConfig("prod", os, { ...signed, ...flags })).toThrow()
+  }
+})
+
 test("manual releases embed the download manifest without enabling automatic installation", () => {
   const manual = { OPENCODE_VERSION: "0.0.3", RDAI_MANUAL_UPDATES: "1" }
 

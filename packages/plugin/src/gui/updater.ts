@@ -8,7 +8,7 @@ import { Ipc } from "./core.js"
  * - `checking`: a check is running.
  * - `downloading`: `version` is downloading. Optional `percent` is the current transfer progress from 0 to 100.
  * - `ready`: `version` is staged; `install` restarts into it.
- * - `download-required`: `version` needs a manual download; `install` opens it.
+ * - `download-required`: `install` requests the download of `version`.
  * - `up-to-date`: the last check found nothing newer.
  * - `installing`: `version` is installing.
  * - `error`: the last check or download failed with `message`.

@@ -10,7 +10,9 @@ const { values } = parseArgs({
     version: { type: "string" },
     upload: { type: "boolean" },
     manual: { type: "boolean" },
+    "app-signed": { type: "boolean" },
     website: { type: "boolean" },
+    "remove-test": { type: "string" },
     activate: { type: "string" },
     from: { type: "string" },
     verify: { type: "boolean" },
@@ -27,11 +29,17 @@ if (!version || (!updateVersion("prod", version) && !updateVersion("beta", versi
 
 const platform = values.activate ?? values.pause ?? values.resume
 
+const appSigned = !!values["app-signed"]
+
+if (appSigned && (values.manual || values.feed || !updateVersion("prod", version)))
+  throw new Error("App-signed updates require the stable feed")
+
 if (
   [values.upload, values.activate, values.verify, values.pause, values.resume, values.website].filter(
     (v) => v !== undefined,
   ).length > 1 ||
   (platform !== undefined && !["mac", "win"].includes(platform)) ||
+  (values["remove-test"] !== undefined && !values.website) ||
   (values.activate || values.website ? !values.from : values.from !== undefined) ||
   (values.feed !== undefined && !values.pause && !values.resume)
 )
@@ -50,7 +58,7 @@ const ssh = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
 
 const tls = { ca: await Bun.file(path.join(import.meta.dir, "desktop-183.pem")).text() }
 
-const dir = path.resolve(import.meta.dir, "../../../dist/rdai", version)
+const dir = path.resolve(import.meta.dir, "../../../dist/rdai", version, appSigned ? "app-signed" : "")
 
 const manual = values.manual ? await manualPlan(path.join(dir, "manual"), version) : undefined
 
@@ -76,6 +84,7 @@ if (values.website && values.from) {
     op: "website",
     version,
     from: values.from,
+    removeTest: values["remove-test"],
     manual: manual && { notes: manual.notes, assets: manual.assets.map(describe) },
   })
 
@@ -120,13 +129,15 @@ for (const os of ["mac", "win"] as const) {
   if (platform && platform !== os) continue
   const folder = path.join(dir, os)
 
-  if (await Bun.file(path.join(folder, "release.json")).exists()) plans.push(await releasePlan(folder, version, os))
+  if (await Bun.file(path.join(folder, "release.json")).exists())
+    plans.push(await releasePlan(folder, version, os, appSigned))
 }
 
 const first = plans[0]
 
 if (
   !first ||
+  (appSigned && !platform && plans.length !== 2) ||
   plans.some(
     (p) =>
       p.feed !== first.feed || p.preview !== first.preview || p.manifest.releaseNotes !== first.manifest.releaseNotes,

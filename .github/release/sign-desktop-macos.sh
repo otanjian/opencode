@@ -29,7 +29,7 @@ manual=false
 if dry_run && [ "$identity" = - ] && [ "${RDAI_MANUAL_UPDATES:-}" = 1 ]; then manual=true; fi
 sign() {
   # Ad-hoc binaries have no Team ID for hardened runtime to match against Electron's frameworks.
-  if [ "$manual" = true ]; then
+  if [ "$manual" = true ] || { dry_run && [ "$identity" = - ] && [ "${RDAI_APP_SIGNED:-}" = 1 ]; }; then
     codesign --force "$timestamp" --entitlements "$2" --sign - "$1"
     return
   fi
@@ -112,6 +112,6 @@ for dir in "$apps"/*; do
   ditto "$app" "$staging/$name"
   ln -s /Applications "$staging/Applications"
   hdiutil create -volname "${name%.app}" -srcfolder "$staging" -fs HFS+ -format UDZO ${dmg_level[@]+"${dmg_level[@]}"} -ov "$out/opencode-desktop-mac-$arch.dmg"
-  if [ "$preview" = true ] || [ "$manual" = true ]; then continue; fi
+  if [ "$preview" = true ] || [ "$manual" = true ] || [ "${RDAI_APP_SIGNED:-}" = 1 ]; then continue; fi
   COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$out/opencode-desktop-mac-$arch.app.tar.gz" -C "$dir" "$name"
 done

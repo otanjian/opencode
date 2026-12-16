@@ -8,7 +8,13 @@ import { releaseRoot, updateFolder, updateURL, updateVersion } from "@opencode/u
 
 type Asset = { name: string; size: number; sha256: string }
 
-type Site = { op: "website"; version: string; from: string; manual?: { notes: string; assets: Asset[] } }
+type Site = {
+  op: "website"
+  version: string
+  from: string
+  removeTest?: string
+  manual?: { notes: string; assets: Asset[] }
+}
 
 export type Request =
   | Site
@@ -125,6 +131,9 @@ type Snapshot = {
 async function website(root: string, input: Site) {
   if (!updateVersion("prod", input.version) || !updateVersion("prod", input.from))
     throw new Error("Invalid website version")
+
+  if (input.removeTest !== undefined && !/^\d+\.\d+\.\d+-test\.\d{8}$/.test(input.removeTest))
+    throw new Error("Only a dated test release can be removed")
   const page = path.join(root, "../rsmagent/channel/web/static/desktop/releases.json")
   const source = path.join(root, "manifests/downloads.json")
   const lock = source + ".lock"
@@ -152,8 +161,12 @@ async function website(root: string, input: Site) {
 
     const retry = snapshot.releases[0].version === input.version && current !== input.version
 
+    if (retry && input.removeTest) site.releases = site.releases.filter((row) => row.version !== input.removeTest)
+
     if (!isDeepStrictEqual(site, retry ? { ...snapshot, releases: snapshot.releases.slice(1) } : snapshot))
       throw new Error("The website metadata has changed")
+
+    if (input.removeTest) snapshot.releases = snapshot.releases.filter((row) => row.version !== input.removeTest)
 
     const version = input.version
     const dir = path.join(root, "releases", version)

@@ -3,6 +3,7 @@ import pkg from "electron-updater"
 import { Effect } from "effect"
 import { verifyWindowsSignature } from "@opencode/util/windows-signature"
 import type { Platform } from "./machine"
+import { MacDownload } from "./mac"
 import { allowedRequest, selectUpdate, trustReleaseCertificate, verifyDownload, type Feed } from "./source"
 
 export const make = Effect.fn("Updater.platform")(function* (
@@ -13,7 +14,7 @@ export const make = Effect.fn("Updater.platform")(function* (
     readonly signal: AbortSignal
   },
 ) {
-  const client = pkg.autoUpdater
+  const client = feed.appSigned && process.platform === "darwin" ? new MacDownload() : pkg.autoUpdater
   const runFork = Effect.runForkWith(yield* Effect.context())
   const cpu = app.runningUnderARM64Translation ? "arm64" : process.arch
   const current = feed.artifact(app.getVersion(), cpu)
@@ -40,7 +41,7 @@ export const make = Effect.fn("Updater.platform")(function* (
   // the ZIP with Squirrel earlier would arm an unconditional installation on the next quit.
   client.autoInstallOnAppQuit = false
 
-  if (process.platform === "win32" && client instanceof pkg.NsisUpdater) {
+  if (!feed.appSigned && process.platform === "win32" && client instanceof pkg.NsisUpdater) {
     client.verifyUpdateCodeSignature = async (publishers, file) => {
       if (!feed.publisher || !publishers.includes(feed.publisher)) return "Missing RDAI publisher"
       await verifyWindowsSignature(file, feed.publisher)
@@ -93,7 +94,7 @@ export const make = Effect.fn("Updater.platform")(function* (
     if (!staged) throw new Error("No RDAI update has been staged")
     await verifyDownload(staged.path, staged.file)
 
-    if (process.platform === "win32") {
+    if (!feed.appSigned && process.platform === "win32") {
       if (!(client instanceof pkg.NsisUpdater) || !feed.publisher) throw new Error("Missing RDAI publisher")
       const error = await client.verifyUpdateCodeSignature([feed.publisher], staged.path)
 
@@ -108,7 +109,7 @@ export const make = Effect.fn("Updater.platform")(function* (
 
         if (!file) throw new Error("No RDAI update selected")
         client.disableDifferentialDownload =
-          process.platform === "win32" && (!stage.differential || app.runningUnderARM64Translation)
+          !stage.differential || (process.platform === "win32" && app.runningUnderARM64Translation)
         transfer.bytes = transfer.ranges = transfer.full = 0
         options.progress(0)
         // The macOS local proxy resolves downloadUpdate with an empty array. Its event carries the actual path.
@@ -189,11 +190,17 @@ export const make = Effect.fn("Updater.platform")(function* (
         info.files.splice(0, info.files.length, file)
         download.next = file
 
-        return { mode: "restart", version: info.version } as const
+        return { mode: "restart", version: info.version, confirm: feed.appSigned } as const
       },
       catch: (error) => error,
     }),
     stageUpdate,
-    installAndRestart: Effect.tryPromise(verify).pipe(Effect.andThen(handoff)),
+    installAndRestart: Effect.tryPromise(verify).pipe(
+      Effect.andThen(
+        client instanceof MacDownload
+          ? Effect.tryPromise(() => client.quitAndInstall(true, options.runAfter()))
+          : handoff,
+      ),
+    ),
   } satisfies Platform
 })

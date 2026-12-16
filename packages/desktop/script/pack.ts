@@ -99,5 +99,11 @@ async function writeUpdateConfig(resources: string) {
 
   if (!config) return
 
+  if (cli.os === "darwin" && process.env.RDAI_APP_SIGNED === "1") {
+    const arch = cli.cpu === "arm64" ? "arm64" : "x86_64"
+    await $`xcrun clang -arch ${arch} -mmacosx-version-min=12.0 -Os script/swap-macos.c -o ${path.join(resources, "rdai-swap")}`
+    await cp("../../.github/release/blockmap.mjs", path.join(resources, "blockmap.mjs"))
+  }
+
   await Bun.write(path.join(resources, "app-update.yml"), JSON.stringify(config) + "\n")
 }

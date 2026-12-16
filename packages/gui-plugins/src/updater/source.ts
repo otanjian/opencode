@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
 import type { Certificate } from "electron"
 import { Option, Schema } from "effect"
+import { verifyRelease } from "@opencode/util/desktop-signature"
 import {
   downloadManifest,
   releaseFingerprint,
@@ -20,6 +21,7 @@ const Config = Schema.fromJsonString(
       useMultipleRangeRequest: Schema.Literal(false),
       updaterCacheDirName: Schema.String,
       publisherName: Schema.optional(Schema.NonEmptyString),
+      rdaiSignature: Schema.optional(Schema.Literal("ed25519")),
     }),
   ]),
 )
@@ -36,6 +38,7 @@ export function updateFeed(text: string, channel: string, os: string) {
 
     return {
       manual: true as const,
+      appSigned: false as const,
       channel,
       os,
       manifest: config.url,
@@ -47,7 +50,11 @@ export function updateFeed(text: string, channel: string, os: string) {
 
   if (config.updaterCacheDirName !== `rdai-desktop-${channel}-updater`) return
 
-  if (os === "win32" && !config.publisherName?.trim()) return
+  const appSigned = config.rdaiSignature === "ed25519"
+
+  if (appSigned && (config.publisherName || channel !== "prod" || config.url !== updateRoot + "/stable/")) return
+
+  if (!appSigned && os === "win32" && !config.publisherName?.trim()) return
 
   const folder = config.url.slice(updateRoot.length + 1, -1)
 
@@ -55,6 +62,7 @@ export function updateFeed(text: string, channel: string, os: string) {
 
   return {
     manual: false as const,
+    appSigned,
     channel,
     manifest: config.url + (mac ? "latest-mac.yml" : "latest.yml"),
     publisher: config.publisherName,
@@ -101,6 +109,8 @@ const File = Schema.Struct({ url: Schema.String, sha512: Schema.String, size: Sc
 const Manifest = Schema.Struct({
   version: Schema.String,
   files: Schema.Array(File),
+  releaseNotes: Schema.optional(Schema.String),
+  signature: Schema.optional(Schema.String),
   packages: Schema.optional(Schema.Never),
 })
 
@@ -110,6 +120,8 @@ export function selectUpdate(feed: Feed, info: { version: string; files: readonl
   const manifest = Schema.decodeUnknownSync(Manifest)(info)
 
   if (!updateVersion(feed.channel, manifest.version)) throw new Error("Incompatible RDAI update channel")
+
+  if (feed.appSigned) verifyRelease(manifest)
 
   const urls = new Set(["x64", "arm64"].map((arch) => feed.artifact(manifest.version, arch)))
 

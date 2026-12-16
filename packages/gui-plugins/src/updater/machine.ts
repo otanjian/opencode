@@ -2,7 +2,7 @@ import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import type { UpdaterState } from "@opencode/plugin/gui/updater"
 
 export type UpdateTarget =
-  | { readonly mode: "restart"; readonly version: string }
+  | { readonly mode: "restart"; readonly version: string; readonly confirm?: boolean }
   | { readonly mode: "external"; readonly version: string; readonly url: string }
 
 export type Platform = {
@@ -331,7 +331,12 @@ type Meta = {
 export type UpdaterMachineState =
   | { readonly status: "disabled" }
   | (Meta & { readonly status: "idle" })
-  | (Meta & { readonly status: "checking"; readonly attempt: number; readonly checkWaiters: readonly number[] })
+  | (Meta & {
+      readonly status: "checking"
+      readonly attempt: number
+      readonly checkWaiters: readonly number[]
+      readonly confirmed?: string
+    })
   | (Meta & {
       readonly status: "downloading"
       readonly attempt: number
@@ -343,7 +348,7 @@ export type UpdaterMachineState =
   | (Meta & {
       readonly status: "download-required"
       readonly version: string
-      readonly url: string
+      readonly url?: string
       readonly refresh?: ExternalRefresh
     })
   | (Meta & {
@@ -553,6 +558,19 @@ function installRequested(state: Active, waiter: number): UpdaterMachineTransiti
 
   if (state.status !== "download-required") return unchanged(state, [rejectInstalls([waiter], { kind: "not-ready" })])
 
+  // A click approves this release only. Recheck the feed before downloading and ask separately before restart.
+  if (state.url === undefined) {
+    const check = state.refresh ?? { attempt, checkWaiters: [] }
+
+    return {
+      state: { ...meta(state), ...check, issued: check.attempt, status: "checking", confirmed: state.version },
+      effects: [
+        { type: "installs.resolve", waiters: [waiter] },
+        ...(state.refresh ? [] : [{ type: "platform.check" as const, attempt }]),
+      ],
+    }
+  }
+
   if (!state.canExternalInstall) return unchanged(state, [rejectInstalls([waiter], { kind: "external-unavailable" })])
   const plan = { mode: "external", version: state.version, url: state.url, step: "checking" } as const
 
@@ -652,7 +670,8 @@ function refreshSettled(
   if (refresh.step === "checking" && event.type === "check.succeeded") {
     if (keepsStaged(state, state.version, event.target)) return withChecks(ready, refresh.checkWaiters)
 
-    if (event.target?.mode !== "restart") return discovered(state, event.target, refresh.checkWaiters)
+    if (event.target?.mode !== "restart" || event.target.confirm)
+      return discovered(state, event.target, refresh.checkWaiters)
     const attempt = state.issued + 1
 
     return {
@@ -686,7 +705,7 @@ function restartSettled(
   if (plan.step === "checking" && event.type === "check.succeeded") {
     if (keepsStaged(state, plan.version, event.target)) return restart(state, plan.version, plan.checkWaiters)
 
-    if (event.target?.mode === "external") {
+    if (event.target?.mode === "external" || event.target?.confirm) {
       const next = discovered(state, event.target, plan.checkWaiters)
 
       return {
@@ -788,6 +807,14 @@ function discovered(state: Active, target: UpdateTarget | undefined, checkWaiter
       checkWaiters,
       [{ type: "persistence.clear" }],
     )
+
+  if (
+    target.confirm &&
+    state.cached !== target.version &&
+    (state.status !== "checking" || state.confirmed !== target.version)
+  )
+    return withChecks({ ...meta(state), status: "download-required", version: target.version }, checkWaiters)
+
   const attempt = state.issued + 1
 
   return {
