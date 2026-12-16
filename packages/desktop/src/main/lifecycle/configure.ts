@@ -23,7 +23,12 @@ export function configureApplication() {
 
   process.env.OPENCODE_DISABLE_EMBEDDED_WEB_UI = "true"
 
-  app.setName(APP_NAME)
+  // A different temporary signer cannot read another Beta's macOS Safe Storage key.
+  // Electron waits for the keychain prompt on exit, including during Squirrel updates.
+  const profile = import.meta.env.RDAI_TEST_PROFILE
+  const preview = CHANNEL === "beta" && /^rdai-beta-updates-[a-z0-9-]+$/.test(profile)
+
+  app.setName(preview && process.platform === "darwin" ? `${APP_NAME} (${profile})` : APP_NAME)
   app.setAppUserModelId(APP_USER_MODEL_ID)
   app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>")
   const features = app.commandLine.getSwitchValue("enable-features")
@@ -56,9 +61,7 @@ export function configureApplication() {
 
   // Squirrel relaunches via LaunchServices without the original shell environment. A test-signed preview
   // must stay in its own data, service and configuration directories across that restart.
-  const profile = import.meta.env.RDAI_TEST_PROFILE
-
-  if (CHANNEL === "beta" && /^rdai-beta-updates-[a-z0-9-]+$/.test(profile))
+  if (preview)
     process.env.OPENCODE_DESKTOP_TEST_ROOT ??= path.join(app.getPath("appData"), "RDAI Verification", profile)
 
   const testRoot = createTestRoot()

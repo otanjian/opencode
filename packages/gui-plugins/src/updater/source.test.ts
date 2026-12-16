@@ -1,11 +1,19 @@
 import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { releaseFingerprint, updateURL } from "@opencode/util/desktop-update"
-import { allowedRequest, selectUpdate, trustReleaseCertificate, updateFeed, verifyDownload } from "./source"
+import {
+  allowedRequest,
+  selectInstaller,
+  selectUpdate,
+  trustReleaseCertificate,
+  updateFeed,
+  verifyDownload,
+  verifyInstaller,
+} from "./source"
 
 const config = {
   provider: "generic",
-  url: "https://183.251.94.94:2223/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/",
+  url: "https://183.251.94.94:2223/desktop/updates/stable/",
   useMultipleRangeRequest: false,
   updaterCacheDirName: "rdai-desktop-prod-updater",
 }
@@ -14,11 +22,64 @@ const feed = updateFeed(JSON.stringify(config), "prod", "darwin")!
 
 const file = { url: updateURL("0.0.4", "mac-arm64", "zip"), sha512: "A".repeat(86) + "==", size: 256 }
 
+const manual = JSON.stringify({
+  provider: "rdai-manual",
+  url: "https://183.251.94.94:2223/desktop/manifests/downloads.json",
+})
+
+test("manual sources cannot enable automatic installation or point to another site or channel", () => {
+  expect(updateFeed(manual, "beta", "darwin")).toBeUndefined()
+  expect(updateFeed(manual, "prod", "linux")).toBeUndefined()
+  expect(updateFeed(manual.replace("183.251.94.94", "example.com"), "prod", "darwin")).toBeUndefined()
+  expect(updateFeed(manual.replace("https:", "http:"), "prod", "win32")).toBeUndefined()
+})
+
+test.each([
+  ["darwin", "arm64", "mac-arm64", "mac-arm64.dmg"],
+  ["darwin", "x64", "mac-x64", "mac-x64.dmg"],
+  ["win32", "x64", "windows-x64", "win-x64.exe"],
+])("selects the exact current %s %s installer, never a downgrade or a historical row", (os, cpu, key, suffix) => {
+  const source = updateFeed(manual, "prod", os)!
+  const version = "0.0.10"
+  const url = `https://183.251.94.94:2223/desktop/releases/${version}/RDAI-${version}-${suffix}`
+  const release = { version, downloads: { [key]: { url } } }
+  const manifest = { schemaVersion: 1, releases: [release, { version: "2.4.5-test.20261210", downloads: {} }] }
+  expect(selectInstaller(source, JSON.stringify(manifest), "0.0.9", cpu)).toEqual({ mode: "external", version, url })
+  expect(selectInstaller(source, JSON.stringify(manifest), version, cpu)).toBeUndefined()
+  expect(selectInstaller(source, JSON.stringify(manifest), "0.1.0", cpu)).toBeUndefined()
+  expect(() => selectInstaller(source, JSON.stringify(manifest), "0.0.3", "ia32")).toThrow()
+  expect(() => selectInstaller(source, JSON.stringify({ ...manifest, releases: [] }), "0.0.3", cpu)).toThrow()
+
+  for (const row of [
+    { ...release, version: "0.0.10-beta.1" },
+    { ...release, version: "00.0.10" },
+    { ...release, downloads: {} },
+    { ...release, downloads: { [key]: { url: url + "?other" } } },
+    { ...release, downloads: { [key]: { url: url.replace("183.251.94.94", "example.com") } } },
+  ]) {
+    expect(() =>
+      selectInstaller(source, JSON.stringify({ ...manifest, releases: [row, release] }), "0.0.3", cpu),
+    ).toThrow()
+  }
+})
+
+test("verifies the manual installer's SHA-256 and the corresponding filename before reveal", async () => {
+  const data = await Bun.file(import.meta.filename).bytes()
+  const sha = createHash("sha256").update(data).digest("hex")
+  const name = "RDAI-0.0.4-win-x64.exe"
+  await verifyInstaller(import.meta.filename, name, `${sha}  ${name}\r\n`)
+
+  for (const text of [`${sha}  other.exe`, `${"0".repeat(64)}  ${name}`, sha, ""]) {
+    await expect(verifyInstaller(import.meta.filename, name, text)).rejects.toThrow("integrity")
+  }
+})
+
 test("limits requests and redirects to the configured feed and selected artifact pair", () => {
   const current = feed.artifact("0.0.2", "arm64")
   const allowed = (url: string) => allowedRequest(url, feed.manifest, current, file.url)
   expect(allowed(feed.manifest + "?noCache=abc")).toBe(true)
   expect(allowed(current + ".blockmap")).toBe(true)
+  expect(file.url).toBe("https://183.251.94.94:2223/desktop/releases/0.0.4/RDAI-0.0.4-mac-arm64.zip")
   expect(allowed(file.url)).toBe(true)
   expect(allowed(file.url + ".blockmap")).toBe(true)
   expect(allowed(file.url.replace("183.251.94.94", "example.com"))).toBe(false)
@@ -40,10 +101,21 @@ test("only trusts the current release certificate for an unknown issuer on the r
 })
 
 test("disables malformed sources, unsigned Windows configuration and crossed channels", () => {
+  const unknown = {
+    ...config,
+    url: config.url.replace("stable", "beta-qa"),
+    updaterCacheDirName: "rdai-desktop-beta-qa-updater",
+  }
+
+  expect(updateFeed(JSON.stringify(unknown), "beta-qa", "darwin")).toBeUndefined()
+
   for (const text of [
     "",
     "{}",
     JSON.stringify({ ...config, url: "https://example.org/" }),
+    ...["stable/../beta", "stable-qa%2F", "beta-qa", "stable//"].map((name) =>
+      JSON.stringify({ ...config, url: config.url.replace("stable", name) }),
+    ),
     JSON.stringify({ ...config, useMultipleRangeRequest: true }),
   ])
     expect(updateFeed(text, "prod", "darwin")).toBeUndefined()

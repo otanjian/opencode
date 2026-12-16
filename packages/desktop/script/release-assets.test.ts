@@ -4,9 +4,35 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { updateArtifact, updateSource, updateURL } from "@opencode/util/desktop-update"
-import { checkPromotion, releasePlan, writeFeed } from "./release-assets"
+import { checkPromotion, manualPlan, releasePlan, writeFeed } from "./release-assets"
 
 const version = "0.0.4"
+
+test("manual publication needs all three named installers, matching sidecars and an explicit stable report", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "rdai-manual-"))
+
+  try {
+    const report = path.join(dir, "release.json")
+    await Bun.write(report, JSON.stringify({ version, manual: true, notes: "Install manually" }))
+
+    for (const suffix of ["mac-arm64.dmg", "mac-x64.dmg", "win-x64.exe"]) {
+      await expect(manualPlan(dir, version)).rejects.toThrow()
+      const name = `RDAI-${version}-${suffix}`
+      await Bun.write(path.join(dir, name), name)
+      await Bun.write(path.join(dir, name + ".sha256"), createHash("sha256").update(name).digest("hex") + "  " + name)
+    }
+
+    const result = await manualPlan(dir, version)
+    expect(result.assets).toHaveLength(6)
+    expect(result.notes).toBe("Install manually")
+    await expect(manualPlan(dir, "0.0.4-beta.1")).rejects.toThrow()
+    await expect(releasePlan(dir, version, "win")).rejects.toThrow()
+    await Bun.write(path.join(dir, `RDAI-${version}-win-x64.exe`), "broken")
+    await expect(manualPlan(dir, version)).rejects.toThrow("Modified release file")
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test.each([
   { targets: ["mac-arm64", "mac-x64"], ext: "zip", manifest: "latest-mac.yml" },
@@ -61,6 +87,15 @@ test.each([
     await Bun.write(saved, JSON.stringify(report))
     await Bun.write(path.join(dir, manifest), JSON.stringify({ ...release, version: "0.0.1" }))
     await expect(releasePlan(dir, version, os)).rejects.toThrow("Inconsistent")
+
+    for (const change of [{ path: "https://example.com/file" }, { sha512: "wrong" }]) {
+      const edited = { ...release, ...change }
+      await Bun.write(saved, JSON.stringify({ ...report, manifest: edited }))
+      await Bun.write(path.join(dir, manifest), JSON.stringify(edited))
+      await expect(releasePlan(dir, version, os)).rejects.toThrow("Inconsistent")
+    }
+
+    await Bun.write(saved, JSON.stringify(report))
     await Bun.write(path.join(dir, manifest), JSON.stringify(release))
     await Bun.write(files[0], "modified after indexing")
     await expect(releasePlan(dir, version, os)).rejects.toThrow("Modified release file")
@@ -75,7 +110,7 @@ test("rejects incomplete or mixed feed inputs", async () => {
     await expect(writeFeed(".", version, targets, "")).rejects.toThrow()
 })
 
-test("a Gitea promotion cannot roll a channel back or cross preview and stable", () => {
+test("a promotion cannot roll a channel back or cross preview and stable", () => {
   checkPromotion("prod", "none", "0.0.1")
   checkPromotion("beta", "0.0.3-beta.9", "0.0.3-beta.10")
 

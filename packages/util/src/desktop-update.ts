@@ -1,24 +1,25 @@
-export const releaseServer = "https://183.251.94.94:2223/Gitea"
-export const releaseRepo = "rsmai/desktop-download-tests"
+export const releaseServer = "https://183.251.94.94:2223/desktop"
 export const releaseFingerprint = "sha256/+3qzVhj72arjM7bPFywIP7eArVLbmIPOQ88Stl1ZFgY="
 
-// The channel lives in the release tag. electron-updater requests latest*.yml for every channel.
-export const releaseRoot = `${releaseServer}/${releaseRepo}/releases/download`
+export const releaseRoot = `${releaseServer}/releases`
+export const downloadManifest = `${releaseServer}/manifests/downloads.json`
+export const updateRoot = `${releaseServer}/updates`
 
-export function updateTag(channel: string, tag: string) {
-  const prefix = channel === "prod" ? "stable" : channel
+export function validUpdateFolder(channel: string, folder: string) {
+  const match = /^(stable|dev|beta)(-[a-z0-9-]+)?$/.exec(folder)
+  return !!match && (match[1] === "stable" ? "prod" : match[1]) === channel
+}
 
-  return (
-    /^(stable|dev|beta)$/.test(prefix) &&
-    tag.startsWith(`rdai-${prefix}-`) &&
-    /^rdai-(stable|dev|beta)-updates(-[a-z0-9-]+)?$/.test(tag)
-  )
+// Keep existing build flags and QA data profiles while moving away from release tags.
+export function updateFolder(channel: string, tag: string) {
+  const folder = tag.replace(/^rdai-(stable|dev|beta)-updates(?=-|$)/, "$1")
+  if (folder === tag || !validUpdateFolder(channel, folder)) throw new Error("Invalid RDAI update channel")
+
+  return folder
 }
 
 export function updateSource(channel: string, tag: string) {
-  if (!updateTag(channel, tag)) throw new Error("Invalid RDAI update channel")
-
-  return `${releaseRoot}/${tag}/`
+  return `${updateRoot}/${updateFolder(channel, tag)}/`
 }
 
 export function updateVersion(channel: string, version: string) {
@@ -32,5 +33,5 @@ export function updateArtifact(version: string, target: string, ext: string) {
 }
 
 export function updateURL(version: string, target: string, ext: string) {
-  return `${releaseRoot}/v${version}/${updateArtifact(version, target, ext)}`
+  return `${releaseRoot}/${version}/${updateArtifact(version, target, ext)}`
 }

@@ -100,22 +100,43 @@ const Release = Schema.Struct({
   url: Schema.String,
   manifest: Schema.Struct({
     version: Schema.String,
+    path: Schema.String,
+    sha512: Schema.String,
     releaseNotes: Schema.NonEmptyString,
     files: Schema.Array(Schema.Struct({ url: Schema.String, size: Schema.Int, sha512: Schema.String })),
   }),
 })
 
-/** Only files validated against the local build report can be sent to Gitea. */
+const Manual = Schema.Struct({ version: Schema.String, manual: Schema.Literal(true), notes: Schema.NonEmptyString })
+
+export async function manualPlan(dir: string, version: string) {
+  const report = Schema.decodeUnknownSync(Manual)(await Bun.file(path.join(dir, "release.json")).json())
+
+  if (report.version !== version || !updateVersion("prod", version)) throw new Error("Invalid manual release")
+  const assets = []
+
+  for (const target of ["mac-arm64", "mac-x64", "win-x64"]) {
+    const name = updateArtifact(version, target, target === "win-x64" ? "exe" : "dmg")
+    assets.push(...(await verifiedFiles(dir, name)))
+  }
+
+  return { notes: report.notes, assets }
+}
+
+/** Only upload files validated against the local build report. */
 export async function releasePlan(dir: string, version: string, os: "mac" | "win") {
   const report = await Bun.file(path.join(dir, "release.json")).json()
   const data = Schema.decodeUnknownSync(Release)(report)
   const file = os === "mac" ? "latest-mac.yml" : "latest.yml"
-  const manifest = Bun.file(path.join(dir, file))
+  const manifestPath = path.join(dir, file)
+  const manifest = Bun.file(manifestPath)
 
   if (
     !updateVersion(data.channel, version) ||
     data.version !== version ||
     data.manifest.version !== version ||
+    data.manifest.path !== data.manifest.files[0]?.url ||
+    data.manifest.sha512 !== data.manifest.files[0]?.sha512 ||
     data.url !== updateSource(data.channel, data.feed) ||
     (data.preview && !data.feed.startsWith("rdai-beta-updates-")) ||
     !isDeepStrictEqual(await manifest.json(), report.manifest)
@@ -140,21 +161,28 @@ export async function releasePlan(dir: string, version: string, os: "mac" | "win
 
     for (const suffix of [ext, ext + ".blockmap", ...(os === "mac" ? ["dmg"] : [])]) {
       const name = updateArtifact(version, target, suffix)
-      const asset = path.join(dir, name)
-      const hash = await digests(asset)
-      const sidecar = Bun.file(asset + ".sha256")
-
-      if (
-        (await sidecar.text()).trim() !== hash.sha256 + "  " + name ||
-        (suffix === ext && (hash.size !== entry.size || hash.sha512 !== entry.sha512))
-      )
-        throw new Error("Modified release file: " + name)
-
-      assets.push({ name, body: Bun.file(asset) }, { name: name + ".sha256", body: sidecar })
+      assets.push(...(await verifiedFiles(dir, name, suffix === ext ? entry : undefined)))
     }
   }
 
-  return { ...data, assets, file, manifestFile: manifest }
+  return { ...data, assets, file, manifestFile: manifest, manifestHash: (await digests(manifestPath)).sha256 } as const
+}
+
+async function verifiedFiles(dir: string, name: string, entry?: { size: number; sha512: string }) {
+  const asset = path.join(dir, name)
+  const hash = await digests(asset)
+  const sidecar = Bun.file(asset + ".sha256")
+
+  if (
+    (await sidecar.text()).trimEnd() !== hash.sha256 + "  " + name ||
+    (entry && (hash.size !== entry.size || hash.sha512 !== entry.sha512))
+  )
+    throw new Error("Modified release file: " + name)
+
+  return [
+    { name, body: Bun.file(asset), sha256: hash.sha256 },
+    { name: name + ".sha256", body: sidecar, sha256: (await digests(asset + ".sha256")).sha256 },
+  ]
 }
 
 export function checkPromotion(channel: string, previous: string, next: string) {

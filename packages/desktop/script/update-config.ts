@@ -1,5 +1,29 @@
-import { updateSource, updateVersion } from "@opencode/util/desktop-update"
+import { downloadManifest, updateSource, updateVersion } from "@opencode/util/desktop-update"
 import type { Channel } from "./utils"
+
+export function packagedUpdateConfig(channel: Channel, os: string, env: NodeJS.ProcessEnv) {
+  if (env.RDAI_MANUAL_UPDATES === "1") {
+    if (
+      env.RDAI_UPDATE_FEED ||
+      channel !== "prod" ||
+      !updateVersion(channel, env.OPENCODE_VERSION ?? "") ||
+      (os !== "darwin" && os !== "win32")
+    )
+      throw new Error("Manual downloads require a stable desktop build without an automatic update feed")
+
+    return { provider: "rdai-manual", url: downloadManifest }
+  }
+
+  const update = updateConfig(channel, os, env)
+
+  if (!update) return
+
+  return {
+    ...update.publish,
+    updaterCacheDirName: `${update.name}-updater`,
+    publisherName: update.publisherName,
+  }
+}
 
 export function updateConfig(channel: Channel, os: string, env: NodeJS.ProcessEnv) {
   const tag = env.RDAI_UPDATE_FEED

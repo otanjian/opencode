@@ -5,7 +5,7 @@ import path from "node:path"
 import { updateArtifact, updateSource, updateVersion } from "@opencode/util/desktop-update"
 import { verifyWindowsSignature } from "@opencode/util/windows-signature"
 import { getCurrentCli } from "./utils"
-import { writeFeed } from "./release-assets"
+import { digests, writeFeed } from "./release-assets"
 import { engineFiles } from "../src/shared/engine-files"
 
 const options = parseArgs({
@@ -14,6 +14,7 @@ const options = parseArgs({
     target: { type: "string", multiple: true },
     notes: { type: "string" },
     feed: { type: "string" },
+    manual: { type: "boolean" },
     "test-sign": { type: "boolean" },
   },
 }).values
@@ -28,7 +29,9 @@ const channel = version?.includes("-beta.") ? "beta" : "prod"
 
 const feed = options.feed ?? (channel === "prod" ? "rdai-stable-updates" : "rdai-beta-updates")
 
-const targets = options.target ?? [getCurrentCli().target]
+const manual = !!options.manual
+
+const targets = manual ? ["darwin-arm64", "darwin-x64", "windows-x64"] : (options.target ?? [getCurrentCli().target])
 
 const mac = process.platform === "darwin"
 
@@ -42,7 +45,13 @@ const notes = new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(op
 
 if (!notes || notes.includes("\uFFFD")) throw new Error("Provide non-empty UTF-8 release notes")
 
-if (!["darwin", "win32"].includes(process.platform) || targets.some((t) => getCurrentCli(t).os !== process.platform))
+if (manual && (!mac || preview || channel !== "prod" || options.feed || options.target))
+  throw new Error("Build all manual installers on macOS with a stable version and no feed, target or test identity")
+
+if (
+  !manual &&
+  (!["darwin", "win32"].includes(process.platform) || targets.some((t) => getCurrentCli(t).os !== process.platform))
+)
   throw new Error("Run the release on its native macOS or Windows host")
 
 if (new Set(targets).size !== targets.length) throw new Error("Duplicate release target")
@@ -58,7 +67,7 @@ if (
 )
   throw new Error("Test signing requires a separate beta feed, RDAI_MAC_KEYCHAIN and RDAI_TEST_IDENTITY")
 
-if (!preview && mac && (!process.env.RDAI_NOTARY_PROFILE || !process.env.RDAI_MAC_KEYCHAIN))
+if (!manual && !preview && mac && (!process.env.RDAI_NOTARY_PROFILE || !process.env.RDAI_MAC_KEYCHAIN))
   throw new Error("Set RDAI_MAC_KEYCHAIN with a Developer ID Application identity and RDAI_NOTARY_PROFILE")
 
 if (
@@ -71,7 +80,7 @@ const url = updateSource(channel, feed)
 
 const releases = path.join(root, "dist", "rdai", version)
 
-const output = path.join(releases, mac ? "mac" : "win")
+const output = path.join(releases, manual ? "manual" : mac ? "mac" : "win")
 
 await mkdir(releases, { recursive: true })
 
@@ -88,10 +97,11 @@ const env = {
   OPENCODE_CHANNEL: channel === "prod" ? "latest" : channel,
   OPENCODE_RSM_DESKTOP: "1",
   OPENCODE_VERSION: version,
-  OPENCODE_DRY_RUN: String(preview),
+  OPENCODE_DRY_RUN: String(manual || preview),
   OPENCODE_DESKTOP_APP: "",
   RDAI_CLI_DIR: path.join(work, "cli"),
-  RDAI_UPDATE_FEED: feed,
+  RDAI_MANUAL_UPDATES: manual ? "1" : "",
+  RDAI_UPDATE_FEED: manual ? "" : feed,
   RDAI_RELEASE_NOTES: notes,
   RDAI_TEST_IDENTITY: preview ? process.env.RDAI_TEST_IDENTITY : "",
   CSC_IDENTITY_AUTO_DISCOVERY: mac ? "false" : "true",
@@ -112,8 +122,9 @@ try {
 
   for (const target of targets) {
     const cli = getCurrentCli(target)
+    const darwin = cli.os === "darwin"
     const files = engineFiles(cli.os)
-    const name = `${mac ? "mac" : "win"}-${cli.cpu}`
+    const name = `${darwin ? "mac" : "win"}-${cli.cpu}`
     const stage = path.join(work, name)
     const params = { OPENCODE_TARGET: target, RDAI_PACK_STAGE: stage }
     const prefix = channel === "prod" ? "rdai-desktop" : "rdai-desktop-beta"
@@ -129,32 +140,44 @@ try {
       throw new Error("Bundled CLI does not match desktop version")
     await run(desktop, ["bun", "run", "pack"], params)
 
-    if (mac) {
+    if (darwin) {
       const archive = path.join(stage, `opencode-desktop-${name}.app.tar`)
       await rename(path.join(payload, `${prefix}-${name}.app.tar`), archive)
       await run(root, ["bash", ".github/release/sign-desktop-macos.sh", payload, archive], params)
 
-      for (const ext of ["dmg", "zip"])
+      for (const ext of manual ? ["dmg"] : ["dmg", "zip"])
         await copyFile(
           path.join(payload, `opencode-desktop-${name}.${ext}`),
           path.join(artifacts, updateArtifact(version, name, ext)),
         )
     }
 
-    if (!mac) {
+    if (!darwin) {
       const app = path.join(payload, "app")
       const stageInstaller = stage + "-installer"
-      await verifyWindows(path.join(app, channel === "prod" ? "RDAI.exe" : "RDAI Beta.exe"))
-      await verifyWindows(path.join(app, "resources", files.engine))
-      await verifyWindows(path.join(app, "resources", files.pty))
+
+      if (!manual) {
+        await verifyWindows(path.join(app, channel === "prod" ? "RDAI.exe" : "RDAI Beta.exe"))
+        await verifyWindows(path.join(app, "resources", files.engine))
+        await verifyWindows(path.join(app, "resources", files.pty))
+      }
+
       await run(desktop, ["bun", "run", "pack"], {
         ...params,
         RDAI_PACK_STAGE: stageInstaller,
         OPENCODE_DESKTOP_APP: app,
       })
       const installer = path.join(stageInstaller, "artifacts", `${prefix}-${name}.exe`)
-      await verifyWindows(installer)
+
+      if (!manual) await verifyWindows(installer)
       await copyFile(installer, path.join(artifacts, updateArtifact(version, name, "exe")))
+    }
+
+    if (manual) {
+      const filename = updateArtifact(version, name, darwin ? "dmg" : "exe")
+      const asset = path.join(artifacts, filename)
+      await Bun.write(asset + ".sha256", (await digests(asset)).sha256 + "  " + filename + "\n")
+      continue
     }
 
     await run(root, [
@@ -165,8 +188,18 @@ try {
     names.push(name)
   }
 
-  const manifest = await writeFeed(artifacts, version, names, notes)
-  const report = { version, targets: names, channel, feed, url, preview, manifest }
+  const report = manual
+    ? { version, manual, notes }
+    : {
+        version,
+        targets: names,
+        channel,
+        feed,
+        url,
+        preview,
+        manifest: await writeFeed(artifacts, version, names, notes),
+      }
+
   await Bun.write(path.join(artifacts, "release.json"), JSON.stringify(report, null, 2) + "\n")
   await rename(artifacts, output)
   console.log(`RDAI release ready in ${output}`)
