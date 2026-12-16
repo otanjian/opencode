@@ -256,12 +256,21 @@ export function createDesktopRuntime(options: {
         const installed = await installSkill(
           shared ? pool.skills : packages,
           skill,
-          () => getPackage(skill),
+          async () => {
+            if (request.action !== "install") throw new RuntimePackageError("changed")
+
+            return getPackage(skill)
+          },
           old ? packages : undefined,
         )
 
         signal.throwIfAborted()
-        skills.push(installed)
+
+        if (
+          request.action === "launch" &&
+          (await authorize({ kind: "skill", resource_id: skill.resource_id, digest: skill.digest }))
+        )
+          skills.push(installed)
       }
     } catch (error) {
       signal.throwIfAborted()

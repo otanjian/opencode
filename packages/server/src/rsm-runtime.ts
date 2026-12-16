@@ -46,7 +46,7 @@ export function bindDesktopRuntime() {
       async (intent) => {
         const id = randomUUID()
         const reply = Promise.withResolvers<boolean>()
-        const timer = setTimeout(() => reply.resolve(false), 15_000)
+        const timer = setTimeout(() => reply.reject(new Error("Desktop permission check timed out")), 15_000)
         pending.set(id, reply.resolve)
         try {
           process.send!({ type: "authorize", id, intent })

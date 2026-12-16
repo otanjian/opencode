@@ -45,6 +45,7 @@ export default defineConfig(({ command }) => {
       define: {
         // Local renderer/server mode still uses the dev application identity and updater policy.
         "import.meta.env.OPENCODE_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),
+        "import.meta.env.RDAI_ENGINE_BUILD": JSON.stringify(process.env.RDAI_ENGINE_BUILD ?? ""),
         "import.meta.env.RDAI_TEST_PROFILE": JSON.stringify(
           channel === "beta" && process.env.RDAI_TEST_IDENTITY ? process.env.RDAI_UPDATE_FEED : "",
         ),

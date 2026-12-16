@@ -8,6 +8,8 @@ import { authorizationReturnUrl } from "../identity"
 import { openDatabase } from "../storage/database"
 import { createDesktopRuntime } from "./runtime"
 import { createAgentInstallations } from "./installations"
+import type { RuntimeManifest } from "./client"
+import type { RsmIntent } from "@opencode/schema/rsm-runtime"
 import type { RsmAgentRequest, RsmStatus } from "../../shared/ipc-rpc/rsm"
 import { RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { createRsmBroker, RsmBrokerError, type RsmBroker, type RsmBrokerOptions } from "./broker"
@@ -294,6 +296,7 @@ describe("enterprise account broker", () => {
             manifest_revision: "rev-1",
             intent: { kind: "model" },
             skills: [{ resource_id: skill.resource_id, digest: skill.digest }],
+            usable_skill_ids: [skill.resource_id],
           },
         })
 
@@ -420,6 +423,7 @@ describe("enterprise account broker", () => {
     })
 
     const invalidated: string[] = []
+    const checks: ((intent: RsmIntent) => Promise<boolean>)[] = []
 
     const runtime: NonNullable<RsmBrokerOptions["runtime"]> = async (
       input,
@@ -435,6 +439,8 @@ describe("enterprise account broker", () => {
 
       if (input.action === "install")
         expect((await native.activate(input, resource, signal, authorize, getPackage, callTool)).status).toBe("ready")
+
+      if (input.action === "launch") checks.push(authorize)
       calls.push(input.action + ":" + resource.agent_id)
 
       return ready
@@ -501,9 +507,13 @@ describe("enterprise account broker", () => {
     database.close()
 
     const reopened = openDatabase(filename)
+    const previous = callsTo(agent, "/api/desktop/runtime/authorize").length
     const restored = await open(reopened.db)
 
     try {
+      const login = callsTo(agent, "/api/desktop/runtime/authorize")
+      expect(login).toHaveLength(previous + 1)
+      expect(login.at(-1)?.body).toMatchObject({ include_usable_skills: true, intent: { kind: "model" } })
       const catalog = await restored.listWorkbench()
       expect(catalog.status === "ready" && catalog.installed).toEqual(["one"])
       const records = createAgentInstallations(reopened.db)
@@ -515,30 +525,42 @@ describe("enterprise account broker", () => {
       expect(restored.status().launchPermissions).toEqual([{ id: "one", status: "ready" }])
       const requests = agent.calls.length
       expect(await restored.agentAction(launch)).toEqual(ready)
-      expect(agent.calls.slice(requests).map((call) => call.path)).toEqual(["/api/desktop/runtime/authorize"])
+      const first = checks[0]
+      expect(await Promise.all([first({ kind: "model" }), first({ kind: "model" })])).toEqual([true, true])
+      expect(await first({ kind: "tool", tool_id: "unlisted" })).toBe(false)
+      expect(agent.calls.slice(requests)).toEqual([])
       expect(downloads()).toBe(beforeLaunch)
       reopened.db.$client.exec("UPDATE rsm_agent_install SET manifest = NULL")
       expect(restored.status().installed).toEqual([])
       expect(await restored.agentAction(launch)).toEqual(ready)
       expect(downloads()).toBe(beforeLaunch)
-      expect(agent.calls).toHaveLength(requests + 2)
+      expect(agent.calls).toHaveLength(requests)
       expect(restored.status().installed).toEqual([{ id: "one", name: "Analyst" }])
       manifest.manifest_revision = "rev-2"
       restored.revalidate()
       expect(restored.status().launchPermissions).toBeUndefined()
+      expect(await first({ kind: "model" })).toBe(false)
       await waitFor(() => restored.status().launchPermissions)
+      expect(await first({ kind: "model" })).toBe(false)
       expect(restored.status().launchPermissions).toEqual([{ id: "one", status: "ready" }])
       expect(records.get(scope, "one")?.manifest?.manifest_revision).toBe("rev-2")
       expect(records.get(scope, "one")?.workspaceRevision).toBe("rev-1")
       expect(await restored.agentAction(launch)).toEqual(ready)
+      const issued = callsTo(agent, "/api/desktop/runtime/authorize").length
       manifest.manifest_revision = "rev-3"
+      await restored.agentCatalog()
       expect(await restored.agentAction(launch)).toEqual(ready)
+      expect(records.get(scope, "one")?.manifest?.manifest_revision).toBe("rev-2")
+      expect(callsTo(agent, "/api/desktop/runtime/authorize")).toHaveLength(issued)
+      restored.revalidate()
+      await waitFor(() => restored.status().launchPermissions)
       expect(records.get(scope, "one")?.manifest?.manifest_revision).toBe("rev-3")
       expect(records.get(scope, "one")?.workspaceRevision).toBe("rev-1")
       // A known new revision supersedes its running binding even if a replacement cannot be installed.
       manifest.manifest_revision = "rev-broken"
       invalidated.length = 0
-      await restored.agentCatalog()
+      restored.revalidate()
+      await waitFor(() => restored.status().launchPermissions)
       expect(invalidated).toEqual(["one"])
       expect((await restored.agentAction(launch)).status).toBe("incompatible")
       expect(records.get(scope, "one")?.manifest?.manifest_revision).toBe("rev-3")
@@ -555,8 +577,8 @@ describe("enterprise account broker", () => {
         "launch:one",
         "install:one",
         "launch:one",
-        "install:one",
         "launch:one",
+        "install:one",
       ])
       const saved = records.get(scope, "one")?.manifest
 

@@ -1,10 +1,11 @@
 export * as AgentAccess from "./agent-access"
 
+import type { RsmIntent } from "@opencode/schema/rsm-runtime"
 import type { RsmAgentResult, RsmStatus } from "../../shared/ipc-rpc/rsm"
 import type { RuntimeManifest } from "./client"
 
 export type Grant =
-  | { readonly status: "ready"; readonly manifest: RuntimeManifest }
+  | { readonly status: "ready"; readonly manifest: RuntimeManifest; readonly usable: ReadonlySet<string> }
   | Exclude<RsmAgentResult, { status: "ready" }>
 
 export type State =
@@ -35,6 +36,33 @@ export function transition(state: State, event: Event): State {
 
 export function grant(state: State, id: string) {
   return state.status === "ready" ? state.grants.get(id) : undefined
+}
+
+export function allows(state: State, binding: RuntimeManifest, intent: RsmIntent) {
+  const current = grant(state, binding.agent_id)
+
+  if (current?.status !== "ready") return false
+  const manifest = current.manifest
+
+  if (
+    !manifest.compatibility.executable ||
+    manifest.instance_id !== binding.instance_id ||
+    manifest.tenant_id !== binding.tenant_id ||
+    manifest.manifest_revision !== binding.manifest_revision
+  )
+    return false
+
+  if (intent.kind === "model") return true
+
+  if (intent.kind === "tool")
+    return manifest.tools.some(
+      (tool) => tool.tool_id === intent.tool_id && tool.execution === "local" && tool.compatibility === "supported",
+    )
+
+  return (
+    current.usable.has(intent.resource_id) &&
+    manifest.skills.some((skill) => skill.resource_id === intent.resource_id && skill.digest === intent.digest)
+  )
 }
 
 export function snapshot(state: State): RsmStatus["launchPermissions"] {

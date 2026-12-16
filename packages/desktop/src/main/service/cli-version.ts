@@ -30,8 +30,11 @@ export function shouldRetryEnsure(version: string | undefined, message: string) 
   )
 }
 
-export function stageName(version: string, arch = process.arch) {
-  return `${version}-${arch}`.replace(/[^a-zA-Z0-9._-]/g, "-")
+export function stageName(version: string, arch = process.arch, build = import.meta.env.RDAI_ENGINE_BUILD) {
+  return [version, arch, build]
+    .filter(Boolean)
+    .join("-")
+    .replace(/[^a-zA-Z0-9._-]/g, "-")
 }
 
 export function keptStages(bundledVersion: string, runningVersion?: string, arch = process.arch) {

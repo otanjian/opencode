@@ -6,6 +6,7 @@ import type { ComposerSession, NewSessionComposerAdapter } from "@/composer/adap
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls, createComposerModelSelection } from "@/composer/selection"
 import { createComposerProjectControls } from "./project/controller"
+import { installedAgentDraft } from "@/agents-tools/draft"
 import { agentActionError } from "@/agents-tools/machine"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -131,24 +132,11 @@ export function createNewSessionComposerAdapter(props: {
     submitted: props.submitted,
     async start(selection, submission, message) {
       if (binding) {
-        const result = await platform.rsm
-          ?.agentAction({
-            origin: binding.origin,
-            tenantId: binding.tenantId,
-            userId: binding.userId,
-            id: binding.id,
-            action: "launch",
-          })
-          .catch(() => undefined)
+        const draft =
+          platform.rsm && (await installedAgentDraft(platform.rsm, binding, server.key).catch(() => undefined))
 
-        if (
-          result?.status !== "ready" ||
-          result.localId !== selection.agent ||
-          result.server !== server.key ||
-          selectedAgent()?.name !== binding.localId
-        ) {
-          const reason = result?.status === "ready" ? "changed" : (result?.status ?? "failed")
-          showToast({ variant: "error", title: language.t(agentActionError[reason]) })
+        if (!draft || binding.localId !== selection.agent || selectedAgent()?.name !== binding.localId) {
+          showToast({ variant: "error", title: language.t(agentActionError[draft ? "changed" : "forbidden"]) })
 
           return
         }

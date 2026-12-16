@@ -46,6 +46,7 @@ test("private IPC correlates concurrent tools, waits beyond 15 seconds, times ou
     ])
     expect({ stderr, code }).toEqual({ stderr: "", code: 0 })
     const result = JSON.parse(stdout)
+    expect(result.permission).toBe("Desktop permission check timed out")
     expect(result.beforeReply).toEqual([])
     expect(
       result.replies.map((reply: { result: { content: { text: string }[] } }) => reply.result.content[0].text),

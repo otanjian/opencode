@@ -24,7 +24,7 @@ import {
   readPermissions,
   readWorkbench,
   readRuntimeInstance,
-  authorizeAgentLaunch,
+  readAgentGrant,
   callServerTool,
   readAgentManifest,
   type RuntimeManifest,
@@ -514,8 +514,6 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     token: string,
     signal: AbortSignal,
   ): Promise<RsmAgentCatalog> {
-    const installed = options.installations?.list(scope) ?? {}
-
     const instance =
       options.runtime || options.account || options.resourceRoot
         ? await readRuntimeInstance(scope.origin, token, signal)
@@ -538,6 +536,9 @@ export function createRsmBroker(options: RsmBrokerOptions) {
         ).catch((): RsmAgentCatalog => ({ status: "failed" }))
       : ({ status: "unavailable" } as const)
 
+    if (access.status !== "loading") return directory
+    const installed = options.installations?.list(scope) ?? {}
+
     const grants = new Map(
       await Promise.all(
         Object.entries(installed).map(async ([id, revision]): Promise<[string, AgentAccess.Grant]> => {
@@ -545,13 +546,15 @@ export function createRsmBroker(options: RsmBrokerOptions) {
           const input = { ...scope, id, action: "install" } as const
           const resource = await readAgentManifest(input, token, instance.instanceId, signal)
 
-          if (signal.aborted || resource.status !== "ready") return [id, resource]
+          if (signal.aborted) return [id, { status: "forbidden" }]
+
+          if (resource.status !== "ready") return [id, resource]
           const saved = options.installations?.get(scope, id)
           const changed = revision !== JSON.stringify([instance.instanceId, resource.manifest.manifest_revision])
 
           if (changed) options.invalidate?.(id)
 
-          if (changed || !saved?.manifest) {
+          if (changed || !saved?.manifest || resource.manifest.skills.length) {
             // The library's download may already be in flight for this exact revision.
             if (usesLibrary(resource.manifest) && (await directory).status === "expired")
               return [id, { status: "expired" }]
@@ -565,18 +568,18 @@ export function createRsmBroker(options: RsmBrokerOptions) {
             if (result.status !== "ready") return [id, result]
           }
 
-          const refusal = await authorizeAgentLaunch(input, token, resource.manifest, signal)
+          const grant = await readAgentGrant(input, token, resource.manifest, signal)
 
           if (
             !signal.aborted &&
             (changed || !saved?.manifest) &&
-            refusal?.status !== "changed" &&
-            refusal?.status !== "expired"
+            grant.status !== "changed" &&
+            grant.status !== "expired"
           ) {
             options.installations?.save(scope, resource.manifest)
           }
 
-          return [id, refusal ?? resource]
+          return [id, grant]
         }),
       ),
     )
@@ -588,8 +591,6 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     for (const [id, grant] of grants) {
       if (grant.status === "forbidden" || grant.status === "missing" || grant.status === "changed")
         options.invalidate?.(id)
-
-      if (access.status === "ready") access = AgentAccess.transition(access, { type: "installed", attempt, id, grant })
     }
 
     access = AgentAccess.transition(access, { type: "loaded", attempt, grants })
@@ -610,11 +611,11 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       input,
       manifest,
       signal,
-      async (intent) =>
-        !signal.aborted && !(await authorizeAgentLaunch(input, token, manifest, signal, intent)) && !signal.aborted,
+      async (intent) => !signal.aborted && AgentAccess.allows(access, manifest, intent),
       (skill) => readSkillPackage(input, token, manifest, skill, signal),
       async (call) => {
-        if (signal.aborted) return { ok: false, message: "Enterprise session is no longer active." }
+        if (signal.aborted || !AgentAccess.allows(access, manifest, { kind: "model" }))
+          return { ok: false, message: "Enterprise session is no longer active." }
         const reply = await callServerTool(input, token, manifest, call, signal)
 
         return signal.aborted ? { ok: false, message: "Enterprise session changed. Result discarded." } : reply
@@ -674,27 +675,6 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
     const run = (request: RsmAgentRequest) => activate(request, resource.manifest, session.token, signal)
 
-    if (input.action === "launch") {
-      const refusal = await authorizeAgentLaunch(input, session.token, resource.manifest, signal)
-
-      if (signal.aborted) return { status: "forbidden" }
-
-      if (refusal) {
-        if (refusal.status === "forbidden" || refusal.status === "changed" || refusal.status === "missing") {
-          options.invalidate?.(input.id)
-          access = AgentAccess.transition(access, {
-            type: "installed",
-            attempt: permissions.attempt,
-            id: input.id,
-            grant: refusal,
-          })
-          publish()
-        }
-
-        return refusal
-      }
-    }
-
     if (!installed?.manifest) {
       const saved = await run({ ...input, action: "install" })
 
@@ -703,16 +683,17 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       if (saved.status !== "ready") return saved
 
       if (input.action === "install") {
-        const refusal = await authorizeAgentLaunch(input, session.token, resource.manifest, signal)
+        const grant = await readAgentGrant(input, session.token, resource.manifest, signal)
 
-        if (signal.aborted) return { status: "forbidden" }
+        if (signal.aborted || access.status !== "ready" || access.attempt !== permissions.attempt)
+          return { status: "forbidden" }
 
-        if (refusal?.status === "expired" || refusal?.status === "changed") return refusal
+        if (grant.status === "expired" || grant.status === "changed") return grant
         access = AgentAccess.transition(access, {
           type: "installed",
           attempt: permissions.attempt,
           id: input.id,
-          grant: refusal ?? resource,
+          grant,
         })
       }
 
@@ -747,15 +728,11 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       const session = state
 
       const result = runAgentAction(input)
-        .then(async (result) => {
-          // Only refresh a stale manifest before launching. Tool execution never goes through this retry.
-          if (result.status !== "changed" || state !== session) return result
-          const saved = await runAgentAction({ ...input, action: "install" })
-
-          if (input.action === "install" || saved.status !== "ready") return saved
-
-          return runAgentAction(input)
-        })
+        .then((result) =>
+          input.action === "install" && result.status === "changed" && state === session
+            ? runAgentAction(input)
+            : result,
+        )
         .then((result) => {
           if (result.status === "expired" && state === session && session.status === "signed-in") {
             dispatch({ type: "account.failed", attempt: session.attempt, failure: { code: "session-expired" } })

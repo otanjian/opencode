@@ -1,4 +1,4 @@
-import { RsmIntent, RsmToolResult, type RsmToolCall, type RsmToolReply } from "@opencode/schema/rsm-runtime"
+import { RsmToolResult, type RsmToolCall, type RsmToolReply } from "@opencode/schema/rsm-runtime"
 import { RsmModel } from "@opencode/schema/rsm-model"
 import { RsmSync } from "@opencode/schema/rsm-sync"
 import { createHash, randomBytes } from "node:crypto"
@@ -11,6 +11,7 @@ import type {
   RsmModelFailure,
   RsmTenant,
 } from "../../shared/ipc-rpc/rsm"
+import type { AgentAccess } from "./agent-access"
 import { RsmWorkbenchAgent, type RsmWorkbench } from "../../shared/ipc-rpc/rsm"
 
 /**
@@ -303,20 +304,20 @@ const decodeAuthorization = Schema.decodeUnknownOption(
       allowed: Schema.Literal(true),
       agent_id: Schema.String,
       manifest_revision: Schema.String,
-      intent: RsmIntent,
+      intent: Schema.Struct({ kind: Schema.Literal("model") }),
+      usable_skill_ids: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
       skills: Schema.Array(Schema.Struct({ resource_id: Schema.String, digest: Schema.String })),
     }),
   }),
 )
 
-// Checks whether this launch is allowed. The native executor checks again before the actual model call.
-export async function authorizeAgentLaunch(
+// Only sign-in and explicit installation acquire grants. Never persist them alongside the manifest.
+export async function readAgentGrant(
   input: RsmAgentRequest,
   token: string,
   manifest: RuntimeManifest,
   signal?: AbortSignal,
-  intent: RsmIntent = { kind: "model" },
-): Promise<RuntimeFailure | undefined> {
+): Promise<AgentAccess.Grant> {
   const skills = manifest.skills.map((skill) => ({ resource_id: skill.resource_id, digest: skill.digest }))
 
   const reply = await requestOrFailure(
@@ -330,7 +331,8 @@ export async function authorizeAgentLaunch(
         agent_id: input.id,
         manifest_revision: manifest.manifest_revision,
         skills,
-        intent,
+        intent: { kind: "model" },
+        include_usable_skills: true,
         platform: runtimePlatform,
       },
     },
@@ -345,19 +347,19 @@ export async function authorizeAgentLaunch(
   if (!decision || decision.agent_id !== input.id || decision.manifest_revision !== manifest.manifest_revision)
     return { status: "changed" }
 
-  if (
-    decision.intent.kind !== intent.kind ||
-    (intent.kind === "tool" && (decision.intent.kind !== "tool" || decision.intent.tool_id !== intent.tool_id)) ||
-    (intent.kind === "skill" &&
-      (decision.intent.kind !== "skill" ||
-        decision.intent.digest !== intent.digest ||
-        decision.intent.resource_id !== intent.resource_id))
-  )
-    return { status: "forbidden" }
   const accepted = new Map(decision.skills.map((skill) => [skill.resource_id, skill.digest]))
+  // Older hosts only attest distribution, never infer permission to execute a private skill.
+  const usable = new Set(decision.usable_skill_ids)
 
-  if (accepted.size !== skills.length || skills.some((skill) => accepted.get(skill.resource_id) !== skill.digest))
+  if (
+    decision.skills.length !== skills.length ||
+    accepted.size !== skills.length ||
+    skills.some((skill) => accepted.get(skill.resource_id) !== skill.digest) ||
+    [...usable].some((id) => !accepted.has(id))
+  )
     return { status: "changed" }
+
+  return { status: "ready", manifest, usable }
 }
 
 // Negotiate the instance before consulting a saved activation.

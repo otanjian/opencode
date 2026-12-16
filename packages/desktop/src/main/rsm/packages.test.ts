@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { installSkill } from "./packages"
@@ -125,30 +125,40 @@ test("opening a skill agent does not look up environment names or Python modules
   })
 
   try {
-    const result = runtime.activate(
-      { action: "launch", origin: "https://example.test", userId: "member", tenantId: "team", id: "example" },
-      {
-        protocol_version: 1,
-        instance_id: "instance",
-        tenant_id: "team",
-        agent_id: "example",
-        manifest_revision: "v1",
-        name: "Example",
-        description: "",
-        instructions: "Summarize",
-        model_preference: null,
-        tools: [],
-        skills: [{ ...skill, dependencies: ["OPENAI_API_KEY", "xlsxwriter"] }],
-        requirements: { tools_enumerated: true, withheld_skills: [], invalid_skills: [] },
-        compatibility: { executable: true, reason: "", unsupported: [] },
-      },
-      new AbortController().signal,
-      async () => true,
-      async () => pkg,
-      async () => ({ ok: false, message: "no tools" }),
-    )
+    const downloads: string[] = []
 
-    await expect(result).rejects.toBe(reachedLauncher)
+    const activate = (action: "install" | "launch") =>
+      runtime.activate(
+        { action, origin: "https://example.test", userId: "member", tenantId: "team", id: "example" },
+        {
+          protocol_version: 1,
+          instance_id: "instance",
+          tenant_id: "team",
+          agent_id: "example",
+          manifest_revision: "v1",
+          name: "Example",
+          description: "",
+          instructions: "Summarize",
+          model_preference: null,
+          tools: [],
+          skills: [{ ...skill, dependencies: ["OPENAI_API_KEY", "xlsxwriter"] }],
+          requirements: { tools_enumerated: true, withheld_skills: [], invalid_skills: [] },
+          compatibility: { executable: true, reason: "", unsupported: [] },
+        },
+        new AbortController().signal,
+        async () => true,
+        async () => {
+          downloads.push(action)
+
+          return pkg
+        },
+        async () => ({ ok: false, message: "no tools" }),
+      )
+
+    expect(await activate("launch")).toEqual({ status: "changed" })
+    expect((await activate("install")).status).toBe("ready")
+    await expect(activate("launch")).rejects.toBe(reachedLauncher)
+    expect(downloads).toEqual(["install"])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -367,8 +377,16 @@ test("the first public skill goes to an identity pool and same-name private skil
       async () => ({ ok: false, message: "no tools" }),
     )
 
-  const files = (pattern: string) =>
-    Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: root, dot: true, onlyFiles: true }))
+  // On Windows Glob.scan omits the deeper private packages once the path exceeds 260 characters.
+  const files = async (pattern: string) => {
+    const glob = new Bun.Glob(pattern)
+    const entries = await readdir(root, { recursive: true })
+    const found = entries.filter((file) => glob.match(file.split(path.sep).join("/")))
+
+    for (const file of found) expect(await readFile(path.join(root, file), "utf8")).toBe("demo")
+
+    return found
+  }
 
   try {
     expect(await install("one")).toMatchObject({ status: "ready" })

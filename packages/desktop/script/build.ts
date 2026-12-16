@@ -3,6 +3,7 @@ import { $ } from "bun"
 import { chmod, copyFile, exists } from "node:fs/promises"
 import path from "node:path"
 import { copyBuiltCliToResources, downloadCliToResources, getCurrentCli, resolveChannel } from "./utils"
+import { digests } from "./release-assets"
 import { verifyBundles } from "./verify-bundles"
 import { resolveOpencodePty } from "../../cli/script/opencode-pty"
 import { engineFiles } from "../src/shared/engine-files"
@@ -43,6 +44,12 @@ const helper = path.join(dir, "resources", engineFiles(target.os).pty)
 await copyFile(pty.source, helper)
 
 if (target.os !== "win32") await chmod(helper, 0o755)
+
+// Two stable installers can carry different engines under the same public version.
+if (channel === "prod")
+  process.env.RDAI_ENGINE_BUILD = (
+    await digests(path.join(dir, "resources", engineFiles(target.os).engine))
+  ).sha256.slice(0, 16)
 
 await $`bunx electron-vite build`
 

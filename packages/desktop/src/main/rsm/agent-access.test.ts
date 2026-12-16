@@ -31,3 +31,63 @@ test("only the current login or tenant attempt can publish launch permissions", 
   ])
   expect(AgentAccess.snapshot(AgentAccess.transition(installed, { type: "reset" }))).toBeUndefined()
 })
+
+test("a login grant is limited to its active revision, supported local tools and explicitly usable skill digests", () => {
+  const skill = {
+    resource_id: "local:demo",
+    digest: "sha256:demo",
+    name: "demo",
+    description: "",
+    required: true,
+    entrypoint: "SKILL.md",
+    platform: "posix",
+    resources: [],
+    dependencies: [],
+    missing_dependencies: [],
+  }
+
+  const manifest = {
+    protocol_version: 1,
+    instance_id: "one",
+    tenant_id: "tenant",
+    agent_id: "agent",
+    manifest_revision: "rev",
+    name: "Demo",
+    description: "",
+    instructions: "",
+    model_preference: null,
+    tools: [
+      { tool_id: "read", execution: "local", compatibility: "supported", required: true },
+      { tool_id: "other", execution: "server", compatibility: "supported", required: false },
+      { tool_id: "blocked", execution: "local", compatibility: "unsupported", required: false },
+    ],
+    skills: [skill, { ...skill, resource_id: "private:disabled" }],
+    requirements: { tools_enumerated: true, withheld_skills: [], invalid_skills: [] },
+    compatibility: { executable: true, reason: "", unsupported: [] },
+  } as const
+
+  const grant = { status: "ready", manifest, usable: new Set([skill.resource_id]) } as const
+
+  const state = AgentAccess.transition(
+    { status: "loading", attempt: 1 },
+    {
+      type: "loaded",
+      attempt: 1,
+      grants: new Map([[manifest.agent_id, grant]]),
+    },
+  )
+
+  const model = { kind: "model" } as const
+  expect(AgentAccess.allows(state, manifest, model)).toBe(true)
+  expect(AgentAccess.allows(state, { ...manifest, instance_id: "two" }, model)).toBe(false)
+  expect(AgentAccess.allows(state, { ...manifest, tenant_id: "other" }, model)).toBe(false)
+  expect(AgentAccess.allows(state, { ...manifest, manifest_revision: "old" }, model)).toBe(false)
+  expect(AgentAccess.allows(state, manifest, { kind: "tool", tool_id: "read" })).toBe(true)
+  expect(AgentAccess.allows(state, manifest, { kind: "tool", tool_id: "other" })).toBe(false)
+  expect(AgentAccess.allows(state, manifest, { kind: "tool", tool_id: "blocked" })).toBe(false)
+  const use = { kind: "skill", resource_id: skill.resource_id, digest: skill.digest } as const
+  expect(AgentAccess.allows(state, manifest, use)).toBe(true)
+  expect(AgentAccess.allows(state, manifest, { ...use, digest: "different" })).toBe(false)
+  expect(AgentAccess.allows(state, manifest, { ...use, resource_id: "private:disabled" })).toBe(false)
+  expect(AgentAccess.allows(AgentAccess.transition(state, { type: "reset" }), manifest, model)).toBe(false)
+})
