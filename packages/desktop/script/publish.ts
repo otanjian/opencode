@@ -1,18 +1,22 @@
 #!/usr/bin/env bun
 import path from "node:path"
 import { parseArgs } from "node:util"
-import { Schema } from "effect"
-import { releaseRoot, updateVersion } from "@opencode/util/desktop-update"
-import { checkPromotion, releasePlan } from "./release-assets"
+import { downloadManifest, releaseRoot, updateSource, updateVersion } from "@opencode/util/desktop-update"
+import { checkPromotion, manualPlan, releasePlan } from "./release-assets"
+import type { Request } from "./distribution/host"
 
 const { values } = parseArgs({
   options: {
     version: { type: "string" },
     upload: { type: "boolean" },
+    manual: { type: "boolean" },
+    website: { type: "boolean" },
     activate: { type: "string" },
     from: { type: "string" },
     verify: { type: "boolean" },
-    git: { type: "boolean" },
+    pause: { type: "string" },
+    resume: { type: "string" },
+    feed: { type: "string" },
   },
 })
 
@@ -21,18 +25,99 @@ const version = values.version
 if (!version || (!updateVersion("prod", version) && !updateVersion("beta", version)))
   throw new Error("Pass --version X.Y.Z or X.Y.Z-beta.N")
 
+const platform = values.activate ?? values.pause ?? values.resume
+
 if (
-  [values.upload, values.activate, values.verify].filter(Boolean).length > 1 ||
-  (values.activate !== undefined && (!["mac", "win"].includes(values.activate) || !values.from))
+  [values.upload, values.activate, values.verify, values.pause, values.resume, values.website].filter(
+    (v) => v !== undefined,
+  ).length > 1 ||
+  (platform !== undefined && !["mac", "win"].includes(platform)) ||
+  (values.activate || values.website ? !values.from : values.from !== undefined) ||
+  (values.feed !== undefined && !values.pause && !values.resume)
 )
-  throw new Error("Choose --upload, --verify or --activate mac|win --from VERSION|none")
+  throw new Error(
+    "Choose --upload, --verify, --activate mac|win --from VERSION|none or --pause/--resume mac|win or --website --from VERSION",
+  )
+
+if (values.manual && (platform || values.feed || !updateVersion("prod", version)))
+  throw new Error("Manual releases only support stable download publication")
+
+const server = "rsm183"
+
+const root = "D:/rdai/desktop"
+
+const ssh = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
+
+const tls = { ca: await Bun.file(path.join(import.meta.dir, "desktop-183.pem")).text() }
 
 const dir = path.resolve(import.meta.dir, "../../../dist/rdai", version)
+
+const manual = values.manual ? await manualPlan(path.join(dir, "manual"), version) : undefined
+
+if (manual) {
+  console.log(version, "manual", manual.assets.length, "verified local assets")
+
+  if (values.upload) await upload(manual.assets, "rdai-stable-updates", "latest.yml", version)
+
+  if (values.upload || values.verify || values.website) {
+    for (const asset of manual.assets) await verify(`${releaseRoot}/${version}/${asset.name}`, asset.body)
+  }
+
+  if (!values.website) process.exit(0)
+}
+
+if (values.website && values.from) {
+  if (!updateVersion("prod", version)) throw new Error("Only a stable release belongs on the website")
+
+  if (values.from !== version) checkPromotion("prod", values.from, version)
+  const url = downloadManifest
+
+  const status = await remote({
+    op: "website",
+    version,
+    from: values.from,
+    manual: manual && { notes: manual.notes, assets: manual.assets.map(describe) },
+  })
+
+  const origin = await fetch(url, { tls, redirect: "error", signal: AbortSignal.timeout(30_000) })
+
+  const page = await fetch("http://183.251.94.94:9900/assets/desktop/releases.json", {
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  })
+
+  const snapshot = await origin.text()
+
+  if (
+    !origin.ok ||
+    !page.ok ||
+    snapshot !== (await page.text()) ||
+    JSON.parse(snapshot).releases[0].version !== version
+  )
+    throw new Error("Recheck the website and distribution manifests")
+  console.log(status, url, version)
+  process.exit(0)
+}
+
+if (values.pause || values.resume) {
+  const channel = updateVersion("prod", version) ? "prod" : "beta"
+  const feed = values.feed ?? (channel === "prod" ? "rdai-stable-updates" : "rdai-beta-updates")
+  const file = platform === "mac" ? "latest-mac.yml" : "latest.yml"
+  const url = updateSource(channel, feed) + file
+  const action = values.pause ? "pause" : "resume"
+  const status = await remote({ op: action, version, feed, file })
+  const response = await fetch(url, { tls, redirect: "error", signal: AbortSignal.timeout(30_000) })
+
+  if (values.pause ? response.status !== 503 : !response.ok || (await response.json()).version !== version)
+    throw new Error("Check the live feed: " + url)
+  console.log(status, url, version)
+  process.exit(0)
+}
 
 const plans = []
 
 for (const os of ["mac", "win"] as const) {
-  if (values.activate && values.activate !== os) continue
+  if (platform && platform !== os) continue
   const folder = path.join(dir, os)
 
   if (await Bun.file(path.join(folder, "release.json")).exists()) plans.push(await releasePlan(folder, version, os))
@@ -40,144 +125,96 @@ for (const os of ["mac", "win"] as const) {
 
 const first = plans[0]
 
-if (!first || plans.some((p) => p.feed !== first.feed || p.preview !== first.preview))
+if (
+  !first ||
+  plans.some(
+    (p) =>
+      p.feed !== first.feed || p.preview !== first.preview || p.manifest.releaseNotes !== first.manifest.releaseNotes,
+  )
+)
   throw new Error("Missing or incompatible platform builds")
 
-const tag = "v" + version
-
-const assets = plans.flatMap((plan) => plan.assets)
+const files = plans.flatMap((plan) => plan.assets)
 
 console.log(
-  tag,
+  version,
   first.feed,
   plans.flatMap((p) => p.targets),
-  assets.length,
+  files.length,
   "verified local assets",
 )
 
 if (!values.upload && !values.activate && !values.verify) process.exit(0)
 
-const api = "https://rd.rsmxm.com.cn/Gitea/api/v1/repos/rsmai/desktop-download-tests/releases"
+const artifacts = [...files, ...plans.map((p) => ({ name: p.file, body: p.manifestFile, sha256: p.manifestHash }))]
 
-const Asset = Schema.Struct({ id: Schema.Int, name: Schema.String, size: Schema.Int })
+if (values.upload) await upload(artifacts, first.feed, first.file, version)
 
-const decodeAsset = Schema.decodeUnknownSync(Asset)
+for (const asset of files) await verify(`${releaseRoot}/${version}/${asset.name}`, asset.body)
 
-const decodeRelease = Schema.decodeUnknownSync(
-  Schema.Struct({
-    id: Schema.Int,
-    tag_name: Schema.String,
-    body: Schema.String,
-    draft: Schema.Boolean,
-    prerelease: Schema.Literal(true),
-    assets: Schema.Array(Asset),
-  }),
-)
+if (values.activate && values.from) {
+  checkPromotion(first.channel, values.from, version)
 
-type Release = ReturnType<typeof decodeRelease>
-
-type Upload = (typeof assets)[number]
-
-const auth = values.verify ? undefined : authorization()
-
-function authorization() {
-  if (values.git) {
-    const git = Bun.spawnSync(["git", "credential", "fill"], {
-      stdin: Buffer.from("url=https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests.git\n\n"),
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
-    })
-
-    const data = git.stdout.toString()
-    const user = /^username=(.+)$/m.exec(data)?.[1]
-    const secret = /^password=(.+)$/m.exec(data)?.[1]
-
-    if (!git.success || !user || !secret) throw new Error("No Git credential available for Gitea")
-
-    return "Basic " + Buffer.from(user + ":" + secret).toString("base64")
-  }
-
-  if (!process.env.RDAI_GITEA_TOKEN) throw new Error("Set RDAI_GITEA_TOKEN or choose --git")
-
-  return "token " + process.env.RDAI_GITEA_TOKEN
-}
-
-type RequestData =
-  | FormData
-  | { name: string }
-  | { draft: false; prerelease: true }
-  | { tag_name: string; name: string; body?: string; draft: true; prerelease: true; target_commitish: string }
-
-async function request(suffix: string, method = "GET", data?: RequestData) {
-  const headers = new Headers({ Accept: "application/json" })
-
-  if (auth) headers.set("Authorization", auth)
-
-  if (data && !(data instanceof FormData)) headers.set("Content-Type", "application/json")
-
-  const response = await fetch(api + suffix, {
-    method,
-    headers,
-    redirect: "error",
-    body: data instanceof FormData ? data : JSON.stringify(data),
-    signal: AbortSignal.timeout(data instanceof FormData ? 1_800_000 : 60_000),
+  const status = await remote({
+    version,
+    feed: first.feed,
+    file: first.file,
+    assets: artifacts.map(describe),
+    op: "activate",
+    from: values.from,
   })
 
-  if (response.status === 404 && method === "GET") return
+  const url = first.url + first.file
 
-  if (!response.ok) throw new Error(`Gitea ${method} ${suffix} failed (${response.status})`)
-
-  return response.json()
+  if (status === "active") await verify(url, first.manifestFile)
+  console.log(status, url, version)
 }
 
-async function release(name: string, create?: string) {
-  const current = await request("/tags/" + name)
+type Asset = { name: string; body: Bun.BunFile; sha256: string }
 
-  if (!current && !create) throw new Error("Missing Gitea prerelease: " + name)
-
-  const result = decodeRelease(
-    current ??
-      (await request("", "POST", {
-        tag_name: name,
-        name: "RDAI Desktop · " + name,
-        body: create,
-        draft: true,
-        prerelease: true,
-        target_commitish: "main",
-      })),
-  )
-
-  if (result.tag_name !== name) throw new Error("Unexpected release tag")
-
-  return result
+function describe(asset: Asset) {
+  return { name: asset.name, size: asset.body.size, sha256: asset.sha256 }
 }
 
-async function upload(target: Release, asset: Upload) {
-  const current = target.assets.find((a) => a.name === asset.name)
-  const data = new FormData()
-  data.append("attachment", asset.body, asset.name)
+async function upload(artifacts: Asset[], feed: string, file: "latest.yml" | "latest-mac.yml", version: string) {
+  const request = { version, feed, file, assets: artifacts.map(describe) }
+  const stage = await remote({ ...request, op: "prepare" })
 
-  const file =
-    current ?? decodeAsset(await request(`/${target.id}/assets?name=${encodeURIComponent(asset.name)}`, "POST", data))
+  if (stage !== "present") {
+    if (!/^upload-[a-zA-Z0-9]{6}$/.test(stage)) throw new Error("Invalid staging directory")
+    const sources = artifacts.map((a) => path.relative(dir, a.body.name!))
 
-  if (file.size !== asset.body.size || file.name !== asset.name) throw new Error("Asset conflict: " + asset.name)
-  console.log(current ? "Found" : "Uploaded", asset.name, file.size)
+    const child = Bun.spawn(["scp", ...ssh, ...sources, server + ":" + root + "/staging/" + stage + "/"], {
+      cwd: dir,
+      stdout: "inherit",
+      stderr: "inherit",
+    })
 
-  return file
+    if ((await child.exited) !== 0) throw new Error("Upload interrupted in " + stage)
+    console.log(await remote({ ...request, op: "commit", stage }))
+  }
 }
 
-async function publish(target: Release) {
-  if (!target.draft) return
-  const result = decodeRelease(await request("/" + target.id, "PATCH", { draft: false, prerelease: true }))
+async function remote(input: Request) {
+  const child = Bun.spawn(["ssh", ...ssh, server, "node", root + "/host.mjs"], {
+    stdin: new Blob([JSON.stringify(input)]),
+    stdout: "pipe",
+    stderr: "inherit",
+  })
 
-  if (result.draft) throw new Error("Gitea release still in draft")
+  const out = await new Response(child.stdout).text()
+
+  if ((await child.exited) !== 0) throw new Error("Remote release operation failed: " + input.op)
+
+  return out.trim()
 }
 
-// Use the same anonymous download path as the desktop. No Gitea credentials go to these URLs.
 async function verify(url: string, file: Bun.BunFile) {
   const range = /\.(zip|exe|dmg)$/.test(url)
   const size = range ? Math.min(65536, file.size) : file.size
 
   const response = await fetch(url, {
+    tls,
     redirect: "error",
     signal: AbortSignal.timeout(60_000),
     headers: range ? { Range: `bytes=0-${size - 1}` } : undefined,
@@ -194,78 +231,4 @@ async function verify(url: string, file: Bun.BunFile) {
   if (!Buffer.from(await response.arrayBuffer()).equals(await file.slice(0, size).bytes()))
     throw new Error("Asset mismatch: " + url)
   console.log("Verified", response.status, path.basename(url))
-}
-
-const description =
-  (first.preview ? "RDAI Beta · Test signature only" : "RDAI Desktop") + "\n\n" + first.manifest.releaseNotes
-
-const build = await release(tag, values.upload ? description : undefined)
-
-if (values.upload && build.draft) {
-  if (build.body.trim() !== description.trim() || build.assets.some((a) => !assets.some((f) => f.name === a.name)))
-    throw new Error("Existing draft belongs to another release")
-
-  for (const asset of assets) await upload(build, asset)
-  await publish(build)
-}
-
-if (build.draft && !values.upload) throw new Error("Publish the version assets first")
-
-for (const asset of assets) await verify(releaseRoot + "/" + tag + "/" + asset.name, asset.body)
-
-if (values.activate && values.from) {
-  const previous = values.from
-  checkPromotion(first.channel, previous, version)
-  const feed = await release(first.feed, previous === "none" ? "RDAI Desktop update manifests" : undefined)
-  const file = first.file
-  const latest = feed.assets.find((a) => a.name === file)
-  const priorName = "prior-" + previous + "-" + file
-  const prior = feed.assets.find((a) => a.name === priorName)
-  const url = first.url + file
-
-  const rename = async (id: number, name: string) => {
-    const result = decodeAsset(await request(`/${feed.id}/assets/${id}`, "PATCH", { name }))
-
-    if (result.name !== name) throw new Error("Gitea did not rename " + name)
-  }
-
-  if (latest && !feed.draft) {
-    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) })
-
-    if (!response.ok) throw new Error("Cannot verify current feed")
-    const current = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))(await response.json())
-
-    if (current.version === version) {
-      await verify(url, first.manifestFile)
-      process.exit(0)
-    }
-
-    if (previous !== current.version || prior) throw new Error("The live manifest has changed")
-  } else if ((previous !== "none" && !prior) || (latest && previous !== "none"))
-    throw new Error("Expected previous manifest is missing")
-
-  if (feed.draft) {
-    await upload(feed, { name: file, body: first.manifestFile })
-    await publish(feed)
-  } else {
-    const candidate = "candidate-" + version + "-" + file
-    const next = await upload(feed, { name: candidate, body: first.manifestFile })
-    await verify(first.url + candidate, first.manifestFile)
-
-    if (latest) await rename(latest.id, priorName)
-
-    try {
-      await rename(next.id, file)
-    } catch (error) {
-      // Re-read after a lost PATCH response before attempting to restore the previous name.
-      const live = await release(first.feed)
-      const old = latest ?? prior
-
-      if (old && !live.assets.some((a) => a.name === file)) await rename(old.id, file)
-      throw error
-    }
-  }
-
-  await verify(url, first.manifestFile)
-  console.log("Activated", url, version)
 }

@@ -3,7 +3,7 @@ import pkg from "electron-updater"
 import { Effect } from "effect"
 import { verifyWindowsSignature } from "@opencode/util/windows-signature"
 import type { Platform } from "./machine"
-import { allowedRequest, selectUpdate, verifyDownload, type Feed } from "./source"
+import { allowedRequest, selectUpdate, trustReleaseCertificate, verifyDownload, type Feed } from "./source"
 
 export const make = Effect.fn("Updater.platform")(function* (
   feed: Feed,
@@ -49,6 +49,9 @@ export const make = Effect.fn("Updater.platform")(function* (
     }
   }
 
+  client.netSession.setCertificateVerifyProc(({ hostname, errorCode, certificate }, respond) => {
+    respond(trustReleaseCertificate(hostname, errorCode, certificate) ? 0 : -3)
+  })
   const requests = client.netSession.webRequest
   requests.onBeforeRequest((details, respond) => {
     respond({ cancel: !allowedRequest(details.url, feed.manifest, current, download.next?.url) })
@@ -77,6 +80,7 @@ export const make = Effect.fn("Updater.platform")(function* (
     "abort",
     () => {
       client.removeListener("download-progress", progress)
+      client.netSession.setCertificateVerifyProc(null)
       requests.onBeforeRequest(null)
       requests.onCompleted(null)
     },

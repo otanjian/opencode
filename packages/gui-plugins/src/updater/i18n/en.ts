@@ -6,6 +6,8 @@ export default {
   "action.downloading": "Downloading…",
   "action.installRestart": "Install and restart",
   "action.download": "Download OpenCode",
+  "manual.description":
+    "RDAI will download and verify the installer, then show it in your Downloads folder. Open it to install the update manually.",
   "action.installing": "Installing…",
   "action.reload": "Reload to update",
   "action.reloading": "Reloading…",

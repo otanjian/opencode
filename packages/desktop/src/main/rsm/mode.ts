@@ -69,7 +69,7 @@ function desktopChannel(): string | undefined {
  * test environment can point `OPENCODE_RSM_DESKTOP_ORIGIN` at another one, and the sign-in screen can enter one.
  */
 export function resolveEnterpriseOrigin(env: NodeJS.ProcessEnv) {
-  const raw = env.OPENCODE_RSM_DESKTOP_ORIGIN?.trim()
+  const raw = (env.OPENCODE_RSM_DESKTOP_ORIGIN ?? import.meta.env.OPENCODE_RSM_DESKTOP_ORIGIN)?.trim()
 
   if (!raw) return rsmDefaultOrigin
 

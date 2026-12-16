@@ -16,7 +16,7 @@ export type Platform = {
 export type Dependencies = {
   readonly currentVersion: string
   readonly platform?: Platform
-  /** Whether the updater checks on its own, at launch and every 10 minutes. A requested check always runs. */
+  /** Whether the updater checks on its own, shortly after launch and periodically. A requested check always runs. */
   readonly automaticChecks: () => boolean
   /** Prepares the app to quit, then runs the handoff; resets the quitting state if the handoff fails. */
   readonly restart: (handoff: Effect.Effect<void, unknown>) => Effect.Effect<void, unknown>
@@ -34,8 +34,6 @@ export type Dependencies = {
 const CHECK_TIMEOUT_MS = 60_000
 
 const STAGE_TIMEOUT_MS = 60 * 60_000
-
-const EXTERNAL_TIMEOUT_MS = 30_000
 
 /** Runs the update machine. Fibers it forks belong to the caller's scope; closing it settles every caller. */
 export const make = Effect.fn("Updater.make")(function* (dependencies: Dependencies) {
@@ -150,8 +148,8 @@ export const make = Effect.fn("Updater.make")(function* (dependencies: Dependenc
       attempt,
       bounded(
         platform.externalInstall?.(effect.url) ?? Effect.fail(failureToError({ kind: "external-unavailable" })),
-        EXTERNAL_TIMEOUT_MS,
-        "External installer did not open",
+        STAGE_TIMEOUT_MS,
+        "Installer download timed out",
       ),
       () => ({ type: "external.succeeded", attempt }),
       (error) => ({ type: "external.failed", attempt, error }),
@@ -211,8 +209,22 @@ export const make = Effect.fn("Updater.make")(function* (dependencies: Dependenc
 
   init.effects.forEach(perform)
   yield* Effect.addFinalizer(() => Effect.sync(() => dispatch({ type: "disposed" })))
-  const starting = yield* automatic.pipe(Effect.forkScoped)
-  yield* Effect.sleep("10 minutes").pipe(Effect.andThen(automatic), Effect.forever, Effect.forkScoped)
+
+  const starting = yield* Effect.sleep(5_000 + Math.random() * 55_000).pipe(
+    Effect.andThen(automatic),
+    Effect.forkScoped({ startImmediately: true }),
+  )
+
+  yield* Fiber.join(starting).pipe(
+    Effect.andThen(
+      Effect.suspend(() => {
+        const minutes = current.view.status === "error" ? 15 + Math.random() * 5 : 9 + Math.random() * 2
+
+        return Effect.sleep(minutes * 60_000).pipe(Effect.andThen(automatic))
+      }).pipe(Effect.forever),
+    ),
+    Effect.forkScoped,
+  )
 
   return {
     check,
@@ -738,7 +750,8 @@ function externalSettled(
   event: Settled,
 ): UpdaterMachineTransition {
   if (plan.step === "checking" && event.type === "check.succeeded") {
-    if (event.target?.mode === "external") return open(state, event.target.version, event.target.url, plan.checkWaiters)
+    if (event.target?.mode === "external" && event.target.url === plan.url && event.target.version === plan.version)
+      return open(state, plan.version, plan.url, plan.checkWaiters)
     const next = discovered(state, event.target, plan.checkWaiters)
 
     return {
@@ -747,10 +760,13 @@ function externalSettled(
     }
   }
 
-  if (plan.step === "checking" && event.type === "check.failed")
-    return open(state, plan.version, plan.url, plan.checkWaiters, [externalRefreshFailed(event.message)])
-
   const offered = { ...meta(state), status: "download-required" as const, version: plan.version, url: plan.url }
+
+  if (plan.step === "checking" && event.type === "check.failed")
+    return withChecks(offered, plan.checkWaiters, [
+      externalRefreshFailed(event.message),
+      rejectInstalls(state.installWaiters, { kind: "external-unavailable" }),
+    ])
 
   if (plan.step === "opening" && event.type === "external.succeeded")
     return unchanged(offered, [{ type: "installs.resolve", waiters: state.installWaiters }])
@@ -800,14 +816,13 @@ function open(
   version: string,
   url: string,
   checkWaiters: readonly number[],
-  effects: readonly UpdaterMachineEffect[] = [],
 ): UpdaterMachineTransition {
   const attempt = state.issued + 1
 
   return withChecks(
     { ...state, issued: attempt, plan: { mode: "external", version, url, step: "opening", attempt } },
     checkWaiters,
-    [...effects, { type: "platform.external", attempt, url }],
+    [{ type: "platform.external", attempt, url }],
   )
 }
 

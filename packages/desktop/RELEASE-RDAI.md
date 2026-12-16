@@ -1,46 +1,63 @@
-# RDAI Desktop 一期在线更新
+# RDAI Desktop 二期在线更新
 
-一期的安装包和更新清单都放在 [Gitea 测试发布仓库](https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases)。下面的命令从源码仓库根目录执行。构建、上传版本、启用通道是三个独立操作。所有 Gitea 写操作都只针对该测试仓库的预发布，不会发布到线上下载页。
+183 的 Nginx 提供安装包、索引和清单。Gitea 保留源码和历史附件。合并代码、打包和上传均不会触发客户端更新。当前按客户端错峰检查，未按用户比例分批。
 
-## 发版时先看这里
+## 0.0.3 及后续手动安装版
 
-**执行 `--activate` 才会让该平台、该通道的客户端发现新版。** 合并源代码、构建新安装包或把附件上传到 Gitea 都不会自动切换更新清单。客户端轮询清单，不需要收集设备地址或逐个发送消息。一期启用后，对应通道的所有匹配客户端都可查到新版，暂不支持按比例分批。
+`0.0.3` 内置 `https://183.251.94.94:2223/desktop/manifests/downloads.json`。在「设置 → 偏好设置 → 更新」或应用菜单检查。自动检查默认开启，启动 5 至 60 秒后检查，之后约每 10 分钟检查。仅提示清单首条中高于当前版本的稳定版。用户确认后复查版本和地址，下载与本机匹配的完整 DMG 或 EXE，核对同名 `.sha256` 并定位到下载目录。请退出 RDAI 后手动覆盖安装，保留原用户目录。`0.0.1` 和 `0.0.2` 仍需从下载中心手动获取一次新包。
 
-| 手上已有的文件 | 下一步 |
+此模式不执行文件、不在退出时安装、不使用差分。Mac 仅作 ad-hoc 签名，未做 Developer ID 签名及公证，Windows 无 Authenticode 签名。摘要仅核验文件一致性。客户端仅在更新专用会话中接受匹配的自签名证书。浏览器和系统可能拦截，不能要求用户关闭安全检查。更新服务器更换地址或证书前，先分发兼容新配置的过渡版。
+
+在已配置 `rsm183` 的 Mac 上准备 UTF-8 版的 `release-notes.txt`，写明变化、手动安装和签名限制。以下示例从已上架的 `0.0.3` 升至 `0.0.4`。业务登录地址沿用 0.0.2 的 9900 服务，更新流量单独走 2223。
+
+```sh
+export OPENCODE_RSM_DESKTOP_ORIGIN=http://183.251.94.94:9900
+bun run desktop:release --manual --version 0.0.4 --notes release-notes.txt
+bun run desktop:publish --manual --version 0.0.4
+bun run desktop:upload --manual --version 0.0.4
+bun run desktop:publish --manual --version 0.0.4 --verify
+# 先验收三个安装器，确认下载页当前版本为 0.0.3，再执行最后一步
+bun run desktop:publish --manual --version 0.0.4 --website --from 0.0.3
+```
+
+构建产生 `dist/rdai/<版本>/manual/` 下的 Mac arm64、Mac x64、Windows x64 安装器、三份摘要及本地报告。先部署同版本的 [host.mjs](script/distribution/README.md)。只有最后一步会同时更新手动客户端清单和下载页。切换后把线上 `releases.json` 同步到 rsmagent 项目，防止下次网站部署覆盖。撤回时恢复两份清单的上个快照，已下载的文件不受影响。手动模式拒绝 `--activate`，也不会修改签名版的自动安装通道。
+
+以后切换到正式签名包时，仍可通过网站清单向手动版用户提供首次覆盖安装的文件。用户安装带正式更新源的版本后才进入以下流程。
+
+## 签名自动安装版发布速查
+
+从桌面仓库根目录执行。发布机需要 Bun、SSH、SCP，以及已核对主机密钥并可使用密钥登录的 `rsm183` 主机别名。它指向 183 管理端，和 Git 仓库别名 `rsm183-git` 用途不同。无需 Gitea Token 或 `--git`。安装和维护服务器的步骤见[部署手册](script/distribution/README.md)。
+
+| 手里的文件 | 处理方式 |
 | --- | --- |
-| 只有单个 EXE、DMG 或普通打包目录 | 按第 1 节从同一份源码执行 `desktop:release`，确保内置更新源、签名、配套 CLI、索引和摘要齐全。macOS 实际下载 ZIP 更新。 |
-| `dist/rdai/<版本>/<平台>/` 包含 `release.json`、清单、安装包、索引和校验文件 | 从第 2 节开始。首次上传同一版前汇齐需要发布的全部平台和架构。 |
-| 版本附件已上传并完成远端校验 | 按第 3 节核对当前清单并启用。Windows 和 macOS 可分别启用。 |
+| 只有 DMG 或 EXE，或安装器指向旧地址 | 按第 1 节重新构建。不要改写已签名包，也不要拼装构建报告。 |
+| 有 `dist/rdai/<版本>/mac` 和 `win` 的完整成品 | 汇齐计划支持的架构，按第 2 节上传。归档后版本目录不可覆盖或补件。 |
+| 已上传且通过校验 | 按第 3 节核对两个平台的实际前版，分别启用。需要同步下载中心时再执行官网步骤。 |
 
-**示例** 假设正式签名的 `0.0.3` 已经是两个平台的更新基线，新构建的 `0.0.4` 成品已汇齐，发布机配置了 Gitea Git 凭据。先运行以下预检、上传和匿名核验命令。遇到任何错误先停止，保持原清单。
-
-```sh
-bun run desktop:publish --version 0.0.4
-bun run desktop:publish --version 0.0.4 --upload --git
-bun run desktop:publish --version 0.0.4 --verify
-```
-
-确认要向该通道开放后，按实际需要启用对应平台。上一个版本以该平台清单中的 `version` 为准。
+例如正式签名通道已有 `1.0.0`，发布 `1.0.1` 的完整命令如下。示例版本不代表已经发布。遇到任何错误先停止，检查线上状态。
 
 ```sh
-bun run desktop:publish --version 0.0.4 --activate win --from 0.0.3 --git
-bun run desktop:publish --version 0.0.4 --activate mac --from 0.0.3 --git
+bun run desktop:publish --version 1.0.1
+bun run desktop:upload --version 1.0.1
+bun run desktop:publish --version 1.0.1 --verify
+bun run desktop:publish --version 1.0.1 --activate win --from 1.0.0
+bun run desktop:publish --version 1.0.1 --activate mac --from 1.0.0
 ```
 
-首次建立通道请先发布带更新能力的基线版，并保留这一版的附件和索引。例如以 `0.0.3` 为基线，在第 1、2 节完成对应版本的构建、上传及校验后执行下列命令。再把该基线安装包提供给仍使用无源版本的用户，手动覆盖安装一次即可。示例版本号并非当前已启用的正式版本。
+**首次启用**必须使用正式签名、带新地址的基线版。只有确认该通道、该平台从未发布，才使用 `--from none`。以上传并核验过的 `1.0.0` 为例。
 
 ```sh
-bun run desktop:publish --version 0.0.3 --activate win --from none --git
-bun run desktop:publish --version 0.0.3 --activate mac --from none --git
+bun run desktop:publish --version 1.0.0 --activate win --from none
+bun run desktop:publish --version 1.0.0 --activate mac --from none
 ```
 
-## 用户如何收到更新
+## 签名版用户如何收到更新
 
-- 现有无更新源的 0.0.1、0.0.2 需要一次手动覆盖安装。选择同产品、同通道的首个带更新配置且签名有效的版本，保留已有用户数据和安装目录。请勿将正式用户切换到 Beta。
-- 沿用“设置 → 偏好设置 → 更新”。启用自动检查后，在启动时和此后每 10 分钟检查一次。关闭自动检查后仍可手动检查。发现新版本就开始下载，完成后可以稍后安装、立即安装并重启，或开启退出时安装。退出安装完成后保持应用关闭。
-- 更新器从固定通道获取 `latest-mac.yml` 或 `latest.yml`，只接受指定仓库、平台、架构和通道的版本化资源。清单使用 JSON 格式的 YAML。发布者上传完整更新包和 `.blockmap`。客户端根据新旧索引复制相同字节，只向 Gitea 请求缺失区段，无须为每对版本制作补丁。
-- macOS 首次缺少旧 ZIP 时下载整包。Windows 使用 NSIS 留存的安装器。旧文件、索引或 Range 不可用时回退全量。下载完成和交给安装器前核对大小与 SHA-512，再由 macOS 校验应用签名要求或由 Windows 校验 Authenticode 发布者。下载损坏或签名不符时停止安装。
-- 程序重启后，企业账号遵循[既有重新授权规则](../../openspec/specs/rsm-desktop-auth/spec.md)。凭据仅存主进程内存。重新授权同一服务器、账号、租户后，使用原数据目录。请勿通过持久化登录令牌规避重新授权。
+- 旧版 `0.0.1`、`0.0.2` 没有更新源，已经签名的旧包也不会自动改地址。先手动覆盖安装一次同产品、同通道的正式基线，保留用户目录。不要用测试签名版替换正式版。
+- 沿用「设置 → 偏好设置 → 更新」。启动后 5 至 60 秒错峰自动检查，此后约 9 至 11 分钟一次，检查或下载失败后延迟 15 至 20 分钟。关闭自动检查后仍可手动检查。发现更新会开始下载，完成后可稍后安装、立即安装并重启，或开启退出时安装。
+- Windows 使用 `latest.yml`，macOS 使用 `latest-mac.yml`。客户端按当前和目标版本的 `.blockmap` 复用旧字节，通过 HTTP Range 只取变化区间。发布者上传完整包和索引即可。
+- macOS 首次缺少旧 ZIP 时下载整包。Windows 使用 NSIS 留存的安装器。缺包、索引不可用或无法分段读取时可以回退全量。下载完成和交给安装器前复核大小及 SHA-512，macOS 校验应用签名要求，Windows 校验 Authenticode 发布者。校验失败停止安装。
+- 重启后企业账号遵循[既有重新授权规则](../../openspec/specs/rsm-desktop-auth/spec.md)。登录同一服务器、账号、租户后使用原数据目录，登录令牌不写入升级快照。
 
 ## 1. 从源码生成一个版本
 
@@ -76,32 +93,47 @@ bun run desktop:release --version 0.0.5-beta.1 --target darwin-arm64 --notes rel
 | `dist/rdai/<版本>/win/` | 每个架构的 NSIS EXE 兼作安装包及更新包，EXE.blockmap 供差分，`latest.yml` 包含本次构建的架构 |
 | 两个平台共有 | 对应二进制和索引的 `.sha256`，含通道及清单的本地 `release.json` |
 
-## 2. 在测试仓库准备版本
+## 2. 上传并校验
 
-把同一版本的 `mac/`、`win/` 成品目录汇总到同一发布机的 `dist/rdai/<版本>/`。需要同时支持多个架构时，在同一条构建命令传入全部目标。上传前核对命令列出的平台，避免用单架构清单替换已有双架构清单。所有平台共用一个版本标签。
+把需要支持的架构一次构建齐，同版本 Mac 与 Windows 使用相同的 UTF-8 说明、版本和通道。汇总完整目录。只传 `--version` 时做本地检查，不连接服务器。
 
-默认只做本地校验。使用开头示例中的 `--git` 读取发布机为该 Gitea 地址配置的 Git 凭据，或在发布机注入仅对目标测试仓库有发布权限的 `RDAI_GITEA_TOKEN` 并省略 `--git`。凭据只用于发布机的 API 请求，不进入客户端。
+`desktop:upload` 等同于 `desktop:publish --upload`。先比对构建报告、摘要和清单，再经 SCP 上传到独立暂存目录。服务器复核文件集合、字节数与 SHA-256 后，整目录移动到不可变版本路径。同版本同内容可以重跑，文件不一致时停止。上传后自动从公网核对所有校验文件和索引，分别检查 ZIP、DMG、EXE 的前 64 KiB、HTTP 206 及总长度。可用 `--verify` 单独重复匿名核验。
 
-`--upload` 创建 `v0.0.4` 预发布草稿并上传版本化二进制、索引和校验文件。草稿上传中断可重跑，发布后不覆盖同名附件。`--verify` 走客户端使用的匿名路径，核对索引和校验文件全文、二进制首段字节及 HTTP 206 总长度。大文件最终还由客户端整包校验。保留历史版本的包和索引，供跨版本更新。
+构建签名和公证在构建机完成。发布机应只接收可信构建机的原始输出。测试签名只用于独立 Beta。macOS 的自签验收批次使用独立应用名称访问钥匙串，同一批次的更新必须保持签名身份不变。不要将验收证书添加到系统全局信任。
 
-## 3. 启用更新并验收
+## 3. 启用更新和官网
 
-在 Gitea 的通道 Release 中核对 `latest.yml`（Windows）或 `latest-mac.yml`（macOS）中的 `version`。首次创建某平台的通道清单才使用 `--from none`。如果历史通道意外返回 404，先检查发布记录和归档清单。不要把检查失败当成首次发布。保持原有签名身份、应用 ID 和更新标签，禁止把验收证书的测试包用于正式通道。
-
-命令复查远端附件，检查旧版本和通道，将候选清单上传到该通道的独立 Release，先把旧清单重命名为 `prior-<旧版本>-<文件名>`，再启用候选清单。两次重命名之间有短暂的 404 窗口。第二步失败会尝试恢复旧清单，网络中断后可重跑原命令确认状态。不要并发切换同一清单。
-
-检查客户端版本、设置中下载进度、安装后桌面与 CLI 版本、登录后数据和主进程日志。日志中的 `Full: ... To download: ...` 为差分计划，`RDAI update verified` 记录目标包大小、完成的 Range 响应数、整包响应数及响应体长度之和。清单和索引流量另计。实测见[验收记录](../../openspec/changes/enable-desktop-updates/evidence.md)。
-
-## 4. 停止分发与数据恢复
-
-发现异常时停止新的发布。可在对应的测试通道预发布中先将异常清单改名留存，再将上一个已验证清单恢复为原名。核对匿名下载的版本和摘要。已下载到本地的包可能仍会安装，已升级用户不会自动降级，应尽快发更高版本修复。
-
-例如 Windows 从 `0.0.3` 切换到 `0.0.4` 后要暂停推送，在对应通道的 Gitea Release 内将 `latest.yml` 改名为 `paused-0.0.4-latest.yml`，再将 `prior-0.0.3-latest.yml` 改为 `latest.yml`。不要删除旧版本的二进制和索引。`--activate` 只允许向更高版本切换。以下只读命令可核对稳定通道当前清单，用于发布前和恢复后检查。通道尚未建立时会返回 404。
+先核对真实通道，读取 `version`，分别指定 `--from`。示例查看正式通道。
 
 ```sh
-curl -fsS https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/latest.yml
-curl -fsS https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download/rdai-stable-updates/latest-mac.yml
+base=https://183.251.94.94:2223/desktop
+curl --cacert packages/desktop/script/desktop-183.pem -fsS "$base/updates/stable/latest.yml"
+curl --cacert packages/desktop/script/desktop-183.pem -fsS "$base/updates/stable/latest-mac.yml"
 ```
+
+发布机检查版本递增、同通道和公网附件。服务器再核对整包及归档清单，锁定单个平台的清单并比对前版，最后用同目录原子重命名启用。其他发布者若已切换，原命令不会覆盖。响应中断后可用相同参数重试。保留历史版本目录及索引，支持跨版本差分。
+
+**签名通道用 `--activate` 启用，官网须单独发布。** 官网切换也会让手动版用户看到对应的稳定版本。 上线前先在普通浏览器核对 HTTPS 信任。当前自签名 IP 证书只供发布机和桌面端精确信任。浏览器没有相同的信任配置，切换前优先配置受信任的下载域名或证书。不要要求普通用户跳过证书警告。
+
+```sh
+# 举例，官网当前 0.0.3，两个正式通道均已启用签名基线 1.0.0
+bun run desktop:publish --version 1.0.0 --website --from 0.0.3
+```
+
+签名版上架需确认两个正式更新清单都处于启用状态、说明相同，Mac 两个 DMG 和 Windows x64 EXE 均可用。官网保留历史记录，以当日上海日期新增记录，说明使用 `improved` 类型。发布机核对独立清单与 `9900` 网站公开清单内容一致。首轮手动确认下载按钮和文件。测试通道不能使用 `--website`。
+
+验收时核对设置页、实际传输量、版本、登录后数据及主进程日志。`RDAI update verified` 记录更新包总大小、Range 数、整包次数和响应体字节之和，清单和索引另计。参见[二期验收](../../openspec/changes/serve-desktop-releases/evidence.md)。
+
+## 4. 紧急暂停和数据恢复
+
+例如当前 Windows 正式版为 `0.0.4`。以下命令不需要本地构建物，按需执行其中一条。
+
+```sh
+bun run desktop:publish --version 0.0.4 --pause win
+bun run desktop:publish --version 0.0.4 --resume win
+```
+
+Mac 使用 `mac`。独立 Beta 加上构建时使用的 `--feed rdai-beta-updates-<批次>`。暂停期间清单返回 HTTP 503，客户端稍后重查，包和索引保留。允许在暂停时用 `--activate` 换成更新的修复版，确认后用修复版版本号恢复。已下载的包仍有可能安装，已升级的用户不会自动降级。暂停不会修改官网，官网出现问题时按部署手册恢复备份。
 
 立即重启和退出安装都会检查活动任务，要求各窗口保存，刷新延迟写入，然后创建 SQLite 一致性快照。任务忙、状态无法确认、窗口无响应或备份失败时，完成任务或解决存储问题后重试。首次覆盖安装在桌面库迁移前也会进行备份。首启检查成功后保留最近两套快照。项目目录不参与替换。
 

@@ -5,8 +5,10 @@ import { Ipc } from "@opencode/plugin/gui"
 export const UpdaterPreferences = Ipc.define({
   id: "updater.preferences",
   state: Schema.Struct({
-    /** Whether the updater checks for updates on its own, at launch and every 10 minutes. */
+    /** Whether the updater checks for updates on its own, shortly after launch and periodically. */
     autoCheck: Schema.Boolean,
+    /** Manual builds only download and reveal an installer. */
+    manual: Schema.Boolean,
     /** Whether a downloaded update installs automatically when the app quits. */
     installOnQuit: Schema.Boolean,
   }),

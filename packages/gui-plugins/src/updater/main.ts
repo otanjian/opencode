@@ -35,8 +35,7 @@ const setup: Plugin.MainSetup = async (ctx) => {
     from: { settings: "ready", file: "opencode.updater" },
   })
 
-  // Opt-out preference: check for updates at launch and every 10 minutes. Networks that block the update service
-  // would otherwise see a failed connection every 10 minutes; the menu and Settings still check on request.
+  // Periodic checks are opt-out. The menu and Settings can always request a check.
   const autoCheck = ctx.storage.store("autoCheck", {
     schema: Schema.Boolean,
     initial: true,
@@ -53,6 +52,21 @@ const setup: Plugin.MainSetup = async (ctx) => {
 
   async function loadPlatform() {
     if (!feed) return
+
+    const progress = (percent: number) => {
+      if (percent === publish.percent || ctx.signal.aborted) return
+      publish.percent = percent
+      publish.changed()
+    }
+
+    if (feed.manual) {
+      const manual = await import("./manual")
+
+      if (ctx.signal.aborted) return
+
+      return manual.make(feed, build.version, ctx.signal, progress)
+    }
+
     const module = await import("./platform")
 
     if (ctx.signal.aborted) return
@@ -61,11 +75,7 @@ const setup: Plugin.MainSetup = async (ctx) => {
       module.make(feed, {
         signal: ctx.signal,
         runAfter: () => !publish.quitting,
-        progress: (percent) => {
-          if (percent === publish.percent) return
-          publish.percent = percent
-          publish.changed()
-        },
+        progress,
       }),
     )
   }
@@ -77,13 +87,15 @@ const setup: Plugin.MainSetup = async (ctx) => {
   const preferences = ctx.provide(UpdaterPreferences, {
     state: () => ({
       autoCheck: autoCheck.value,
-      installOnQuit: installOnQuit.value,
+      manual: !!feed?.manual,
+      installOnQuit: !feed?.manual && installOnQuit.value,
     }),
     setAutoCheck: (value) => {
       autoCheck.set(value)
       preferences.changed()
     },
     setInstallOnQuit: (value) => {
+      if (feed?.manual) return
       installOnQuit.set(value)
       preferences.changed()
     },
@@ -105,7 +117,10 @@ const setup: Plugin.MainSetup = async (ctx) => {
         set: (value) => Effect.sync(() => ready.set(value)),
         clear: Effect.sync(() => ready.set(null)),
       },
-      changed: () => publish.changed(),
+      changed: (state) => {
+        if (feed?.manual && state.status === "installing") publish.percent = 0
+        publish.changed()
+      },
     }).pipe(Scope.provide(scope)),
   )
 
@@ -114,6 +129,9 @@ const setup: Plugin.MainSetup = async (ctx) => {
   const provider = ctx.provide(Updater, {
     state: () => {
       const state = updater.state()
+
+      if (feed?.manual && state.status === "installing")
+        return { status: "downloading", version: state.version, percent: publish.percent }
 
       return state.status === "downloading" ? { ...state, percent: publish.percent } : state
     },
@@ -135,6 +153,8 @@ const setup: Plugin.MainSetup = async (ctx) => {
 
   ctx.onCleanup(
     lifecycle.onBeforeQuit(() => {
+      if (feed?.manual) return false
+
       if (publish.quitting || updater.state().status === "installing") return true
 
       if (!installOnQuit.value || updater.state().status !== "ready") return false
@@ -172,14 +192,16 @@ const setup: Plugin.MainSetup = async (ctx) => {
       return
     }
 
-    if (state.status !== "ready") return
+    if (state.status !== "ready" && state.status !== "download-required") return
+    const manual = state.status === "download-required"
 
     const response = yield* promise(() =>
       dialog.showMessageBox({
         type: "info",
-        message: ctx.t("dialog.ready.message", { version: state.version }),
-        title: ctx.t("dialog.ready.title"),
-        buttons: [ctx.t("dialog.restart"), ctx.t("dialog.later")],
+        message: manual ? `RDAI ${state.version}` : ctx.t("dialog.ready.message", { version: state.version }),
+        detail: manual ? ctx.t("manual.description") : undefined,
+        title: ctx.t(manual ? "check.title" : "dialog.ready.title"),
+        buttons: [ctx.t(manual ? "action.download" : "dialog.restart"), ctx.t("dialog.later")],
         defaultId: 0,
         cancelId: 1,
       }),

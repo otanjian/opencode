@@ -70,19 +70,21 @@ export default function UpdatesSection(props: {
                 onChange={(checked) => void client().setAutoCheck(checked).catch(requestFailed)}
               />
             </ui.SettingsRow>
-            <ui.SettingsRow
-              id="settings-install-on-quit"
-              title={ctx.t("installOnQuit.title")}
-              description={ctx.t("installOnQuit.description")}
-            >
-              <ui.Switch
-                label={ctx.t("installOnQuit.title")}
-                hideLabel
-                disabled={client().state() === undefined || Boolean(props.updaterDisabled?.())}
-                checked={props.updaterDisabled?.() ? false : (client().state()?.installOnQuit ?? false)}
-                onChange={(checked) => void client().setInstallOnQuit(checked).catch(requestFailed)}
-              />
-            </ui.SettingsRow>
+            <Show when={!client().state()?.manual}>
+              <ui.SettingsRow
+                id="settings-install-on-quit"
+                title={ctx.t("installOnQuit.title")}
+                description={ctx.t("installOnQuit.description")}
+              >
+                <ui.Switch
+                  label={ctx.t("installOnQuit.title")}
+                  hideLabel
+                  disabled={client().state() === undefined || Boolean(props.updaterDisabled?.())}
+                  checked={props.updaterDisabled?.() ? false : (client().state()?.installOnQuit ?? false)}
+                  onChange={(checked) => void client().setInstallOnQuit(checked).catch(requestFailed)}
+                />
+              </ui.SettingsRow>
+            </Show>
           </>
         )}
       </Show>
@@ -90,7 +92,9 @@ export default function UpdatesSection(props: {
       <ui.SettingsRow
         id="settings-check-updates"
         title={ctx.t("check.title")}
-        description={ctx.t(props.action().description ?? "check.description")}
+        description={ctx.t(
+          props.action().description ?? (preferences?.state()?.manual ? "manual.description" : "check.description"),
+        )}
       >
         <ui.Button disabled={!props.action().run} onClick={() => props.run()}>
           {ctx.t(props.action().label)}

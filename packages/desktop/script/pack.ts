@@ -2,7 +2,7 @@
 import { $ } from "bun"
 import { cp, mkdir, readdir, rm } from "node:fs/promises"
 import path from "node:path"
-import { updateConfig } from "./update-config"
+import { packagedUpdateConfig } from "./update-config"
 import { getCurrentCli, resolveChannel } from "./utils"
 
 // Packages the built app (out/) for OPENCODE_TARGET into dist/desktop at the repository root, unsigned:
@@ -95,15 +95,9 @@ if (!app && os === "win") {
 // --dir omits the updater file. Write it before signing. JSON is a YAML subset and lets
 // the packaged main process validate the same configuration without a second YAML parser.
 async function writeUpdateConfig(resources: string) {
-  const update = updateConfig(channel, cli.os, process.env)
+  const config = packagedUpdateConfig(channel, cli.os, process.env)
 
-  if (!update) return
-
-  const config = {
-    ...update.publish,
-    updaterCacheDirName: `${update.name}-updater`,
-    publisherName: update.publisherName,
-  }
+  if (!config) return
 
   await Bun.write(path.join(resources, "app-update.yml"), JSON.stringify(config) + "\n")
 }

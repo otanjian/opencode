@@ -4,6 +4,7 @@ import { Command, createKeyed, SettingsPage, TitlebarItem, type SetupContext, ty
 import { onIdle } from "@opencode/plugin/gui/builtin"
 import { Updater } from "@opencode/plugin/gui/updater"
 import { updaterAction } from "./action"
+import { UpdaterPreferences } from "./contract"
 import {
   ACTION_CHUNK_TIMEOUT_MS,
   initialWindowUpdater,
@@ -27,6 +28,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   if (!ctx.desktop) return webUpdates(ctx)
   const updater = ctx.main(Updater)
+  const preferences = ctx.main(UpdaterPreferences)
   // Undefined until main's updater is up and has sent its state, and again while it is gone.
   const state = () => updater.state()
   const [windowState, setWindowState] = createSignal(initialWindowUpdater)
@@ -76,7 +78,10 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   ctx.add(TitlebarItem, () => {
     const current = state()
-    const installing = current?.status === "installing"
+
+    const installing =
+      current?.status === "installing" || (preferences.state()?.manual && current?.status === "downloading")
+
     const ready = current?.status === "ready" || current?.status === "download-required"
 
     if (!ready && !installing) return
@@ -100,7 +105,9 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       return [
         { id: "settings-release-notes", title: ctx.t("releaseNotes.title") },
         { id: "settings-auto-check", title: ctx.t("autoCheck.title") },
-        { id: "settings-install-on-quit", title: ctx.t("installOnQuit.title") },
+        ...(preferences.state()?.manual
+          ? []
+          : [{ id: "settings-install-on-quit", title: ctx.t("installOnQuit.title") }]),
         { id: "settings-check-updates", title: ctx.t("check.title") },
       ]
     },

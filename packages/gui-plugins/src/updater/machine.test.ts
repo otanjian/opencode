@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { Effect, Exit, Scope } from "effect"
+import { Clock, Effect, Exit, Scope } from "effect"
+import { TestClock } from "effect/testing"
 import type { UpdaterState } from "@opencode/plugin/gui/updater"
 import {
   initUpdaterMachine,
@@ -101,14 +102,19 @@ async function setup(input?: {
 
   const scope = Scope.makeUnsafe()
   scopes.push(scope)
-  const updater = await Effect.runPromise(make(dependencies).pipe(Scope.provide(scope)))
+  const clock = await Effect.runPromise(TestClock.make().pipe(Scope.provide(scope)))
+
+  const updater = await Effect.runPromise(
+    make(dependencies).pipe(Effect.provideService(Clock.Clock, clock), Scope.provide(scope)),
+  )
 
   return {
     calls,
     seen,
     getReady: () => store.ready,
     state: updater.state,
-    start: () => Effect.runPromise(updater.started),
+    advance: (minutes: number) => Effect.runPromise(clock.adjust(minutes * 60_000)),
+    start: () => Effect.runPromise(clock.adjust("1 minute").pipe(Effect.andThen(updater.started))),
     check: () => Effect.runPromise(updater.check),
     install: () => Effect.runPromise(updater.install),
     installFork: () => Effect.runFork(updater.install),
@@ -284,6 +290,18 @@ describe("updater", () => {
     expect(app.state()).toEqual({ status: "download-required", version: "2.0.0" })
   })
 
+  test("spreads launch checks and waits longer after a failure without delaying manual checks", async () => {
+    const app = await setup({ checks: ["offline", "none"] })
+    expect(app.calls).toEqual([])
+    expect((await app.start()).status).toBe("error")
+    await app.advance(12)
+    expect(app.calls).toEqual(["check"])
+    await app.advance(10)
+    expect(app.calls).toEqual(["check", "check"])
+    await app.check()
+    expect(app.calls).toEqual(["check", "check", "check"])
+  })
+
   // Check for Updates reports what this resolves to, so a staged update must come back as ready, not silently.
   test("with automatic checks off, launch checks nothing and a requested check still stages the update", async () => {
     const updater = await setup({ automatic: false, ready: { version: "2.0.0" } })
@@ -388,6 +406,16 @@ describe("updater", () => {
     await expect(app.install()).rejects.toThrow("External installer is unavailable")
     expect(app.calls).toEqual(["check", "check"])
     expect(app.state()).toEqual({ status: "up-to-date" })
+  })
+
+  test("an interrupted confirmation check keeps the offer but requires a successful retry", async () => {
+    const app = await setup({ external: true, checks: ["2.0.0", "offline", "2.0.0"] })
+    await app.start()
+    await expect(app.install()).rejects.toThrow("External installer is unavailable")
+    expect(app.calls).toEqual(["check", "check"])
+    expect(app.state()).toEqual({ status: "download-required", version: "2.0.0" })
+    await app.install()
+    expect(app.calls.at(-1)).toBe("external:https://files.test/2.0.0.dmg")
   })
 
   test("closing the updater settles every caller still waiting", async () => {
@@ -536,6 +564,11 @@ describe("transitionUpdater", () => {
 
   test.each([
     { name: "withdrawn", target: undefined, state: { status: "up-to-date" } },
+    {
+      name: "replaced with a different installer",
+      target: { mode: "external", version: "2.1.0", url: url("2.1.0") },
+      state: { status: "download-required", version: "2.1.0" },
+    },
     {
       name: "replaced by a restart release",
       target: { mode: "restart", version: "2.1.0" },

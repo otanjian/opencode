@@ -11,8 +11,7 @@ type Client = IpcClient<typeof Updater.spec>
 type Context = SetupContext<typeof definition>
 
 /**
- * Restarts into the staged update; resolves once main took the install or refused it. A beta build moving to stable
- * confirms the installer download first, and resolves once the dialog shows.
+ * Restarts into the staged update or asks before downloading a manual installer.
  */
 export function install(ctx: Context, client: Client) {
   const download = () => client.install().catch((cause: unknown) => requestFailed(ctx, cause))
@@ -22,7 +21,7 @@ export function install(ctx: Context, client: Client) {
   if (state?.status !== "download-required") return download()
 
   ctx.dialogs.open(
-    (dialog) => <DialogStableDownload ctx={ctx} dialog={dialog} version={state.version} download={download} />,
+    (dialog) => <DialogDownload ctx={ctx} dialog={dialog} version={state.version} download={download} />,
     { replace: true },
   )
 
@@ -76,13 +75,9 @@ function requestFailed(ctx: Context, cause: unknown) {
   })
 }
 
-function DialogStableDownload(props: {
-  ctx: Context
-  dialog: DialogHandle
-  version: string
-  download: () => Promise<void>
-}) {
+function DialogDownload(props: { ctx: Context; dialog: DialogHandle; version: string; download: () => Promise<void> }) {
   const ctx = props.ctx
+  const manual = ctx.app.channel === "prod"
 
   const download = () => {
     props.dialog.close()
@@ -93,8 +88,10 @@ function DialogStableDownload(props: {
     <Dialog fit>
       <DialogHeader>
         <DialogTitleGroup
-          title={ctx.t("migration.title")}
-          description={ctx.t("migration.description", { version: props.version })}
+          title={manual ? `${ctx.t("action.download")} ${props.version}` : ctx.t("migration.title")}
+          description={
+            manual ? ctx.t("manual.description") : ctx.t("migration.description", { version: props.version })
+          }
         />
       </DialogHeader>
       <DialogFooter>

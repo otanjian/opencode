@@ -49,6 +49,7 @@ export default defineConfig(({ command }) => {
           channel === "beta" && process.env.RDAI_TEST_IDENTITY ? process.env.RDAI_UPDATE_FEED : "",
         ),
         "import.meta.env.OPENCODE_RSM_DESKTOP": JSON.stringify(process.env.OPENCODE_RSM_DESKTOP === "1"),
+        "import.meta.env.OPENCODE_RSM_DESKTOP_ORIGIN": JSON.stringify(process.env.OPENCODE_RSM_DESKTOP_ORIGIN ?? ""),
       },
       build: {
         minify: command === "build",

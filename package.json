@@ -13,6 +13,7 @@
     "dev:vite:live": "sh -c 'OPENCODE_TUI_CHANNEL=dev OPENCODE_PASSWORD=\"$(opencode service get password)\" exec bun run dev:vite \"$@\" --server \"$(opencode service status)\"' --",
     "dev:desktop": "bun --cwd packages/desktop dev",
     "desktop:release": "bun packages/desktop/script/release.ts",
+    "desktop:upload": "bun packages/desktop/script/publish.ts --upload",
     "desktop:publish": "bun packages/desktop/script/publish.ts",
     "desktop:restore": "bun packages/desktop/script/restore.ts",
     "dev:web": "bun --cwd packages/app dev",

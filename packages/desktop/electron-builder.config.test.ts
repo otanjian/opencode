@@ -119,7 +119,7 @@ test.each([
     })
     expect(config.publish).toEqual({
       provider: "generic",
-      url: `https://rd.rsmxm.com.cn/Gitea/rsmai/desktop-download-tests/releases/download/${row.feed}/`,
+      url: `https://183.251.94.94:2223/desktop/updates/${row.channel === "prod" ? "stable" : "beta-qa"}/`,
       useMultipleRangeRequest: false,
     })
 
