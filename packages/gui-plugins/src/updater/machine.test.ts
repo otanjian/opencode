@@ -126,6 +126,8 @@ function found(next: string, external: boolean): Effect.Effect<UpdateTarget | un
   if (next === "offline") return Effect.fail(new Error("offline"))
 
   if (next === "none") return Effect.succeed(undefined)
+
+  if (next.startsWith("confirm:")) return Effect.succeed({ mode: "restart", version: next.slice(8), confirm: true })
   const version = next.replace("external:", "")
 
   if (external || next.startsWith("external:"))
@@ -137,6 +139,27 @@ function found(next: string, external: boolean): Effect.Effect<UpdateTarget | un
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe("updater", () => {
+  test("only downloads a confirmed version, then waits for the restart click", async () => {
+    const api = await setup({ checks: ["confirm:2.0.0", "confirm:2.0.1"], install: async () => {} })
+
+    try {
+      await api.start()
+      expect(api.state()).toEqual({ status: "download-required", version: "2.0.0" })
+      expect(api.calls).toEqual(["check"])
+      await api.install()
+      expect(await api.check()).toEqual({ status: "download-required", version: "2.0.1" })
+      expect(api.calls).not.toContain("download")
+      await api.install()
+      expect(await api.check()).toEqual({ status: "ready", version: "2.0.1" })
+      expect(api.calls.filter((call) => call === "download")).toHaveLength(1)
+      expect(api.calls).not.toContain("prepare")
+      await api.install()
+      expect(api.calls.slice(-2)).toEqual(["prepare", "install:2.0.1"])
+    } finally {
+      await api.close()
+    }
+  })
+
   // The launch check, then one silent re-check per further entry in `checks`. `rechecks` lists the states the
   // re-checks published: a ready or offered update never leaves the screen while one runs.
   test.each([

@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test"
-import { isCollidingDevShortcut, resolveIdentity } from "./identity"
+import { authorizationReturnUrl, isCollidingDevShortcut, resolveIdentity } from "./identity"
+
+test("the browser can open a registered RDAI even from a different verification process", () => {
+  expect(authorizationReturnUrl("prod", "main tab", "RDAI")).toBe("rongdaai://console/authorized?window=main%20tab")
+  expect(authorizationReturnUrl("dev", "test", "RDAI Dev")).toBe("rongdaai-dev://console/authorized?window=test")
+  expect(authorizationReturnUrl("beta", "test", "RDAI Beta")).toBe("rongdaai-beta://console/authorized?window=test")
+
+  for (const handler of ["微信开发者工具", "Electron", "RDAI Dev", ""])
+    expect(authorizationReturnUrl("prod", "main", handler)).toBeUndefined()
+})
 
 test.each([
   {

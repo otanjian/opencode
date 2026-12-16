@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs"
-import { createHash } from "node:crypto"
+import { createHash, sign, type KeyObject } from "node:crypto"
+import { releasePayload, verifyRelease } from "@opencode/util/desktop-signature"
 import { stat } from "node:fs/promises"
 import path from "node:path"
 import { gunzipSync } from "node:zlib"
@@ -35,7 +36,13 @@ export async function digests(file: string) {
   return { size: stream.bytesRead, sha512: sha512.digest("base64"), sha256: sha256.digest("hex") }
 }
 
-export async function writeFeed(dir: string, version: string, targets: readonly string[], notes: string) {
+export async function writeFeed(
+  dir: string,
+  version: string,
+  targets: readonly string[],
+  notes: string,
+  key?: KeyObject,
+) {
   const mac = targets[0]?.startsWith("mac-")
 
   if (
@@ -76,7 +83,7 @@ export async function writeFeed(dir: string, version: string, targets: readonly 
     }),
   )
 
-  const result = {
+  const manifest = {
     version,
     files,
     path: files[0].url,
@@ -84,6 +91,12 @@ export async function writeFeed(dir: string, version: string, targets: readonly 
     releaseDate: new Date().toISOString(),
     releaseNotes: notes,
   }
+
+  const result = key
+    ? { ...manifest, signature: sign(null, releasePayload(manifest), key).toString("base64") }
+    : manifest
+
+  if (key) verifyRelease(result)
 
   const name = mac ? "latest-mac.yml" : "latest.yml"
   await Bun.write(path.join(dir, name), JSON.stringify(result, null, 2) + "\n")
@@ -103,6 +116,7 @@ const Release = Schema.Struct({
     path: Schema.String,
     sha512: Schema.String,
     releaseNotes: Schema.NonEmptyString,
+    signature: Schema.optional(Schema.String),
     files: Schema.Array(Schema.Struct({ url: Schema.String, size: Schema.Int, sha512: Schema.String })),
   }),
 })
@@ -124,12 +138,14 @@ export async function manualPlan(dir: string, version: string) {
 }
 
 /** Only upload files validated against the local build report. */
-export async function releasePlan(dir: string, version: string, os: "mac" | "win") {
+export async function releasePlan(dir: string, version: string, os: "mac" | "win", appSigned = false) {
   const report = await Bun.file(path.join(dir, "release.json")).json()
   const data = Schema.decodeUnknownSync(Release)(report)
   const file = os === "mac" ? "latest-mac.yml" : "latest.yml"
   const manifestPath = path.join(dir, file)
   const manifest = Bun.file(manifestPath)
+
+  if (appSigned || data.manifest.signature !== undefined) verifyRelease(data.manifest)
 
   if (
     !updateVersion(data.channel, version) ||

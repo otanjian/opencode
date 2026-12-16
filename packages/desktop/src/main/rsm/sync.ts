@@ -28,9 +28,12 @@ export function createChatSync(options: {
   function dispatch(event: Event) {
     const next = transition(state, event)
 
-    if (state === next) return
-    state = next
-    options.changed()
+    if (state !== next) {
+      state = next
+      options.changed()
+    }
+
+    // Host timers may fire before retryAt; keep the next poll scheduled even when the state does not advance.
     clearTimeout(timer)
     const at = scheduled(state)
 

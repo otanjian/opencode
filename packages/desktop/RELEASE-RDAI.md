@@ -2,29 +2,41 @@
 
 183 的 Nginx 提供安装包、索引和清单。Gitea 保留源码和历史附件。合并代码、打包和上传均不会触发客户端更新。当前按客户端错峰检查，未按用户比例分批。
 
-## 0.0.3 及后续手动安装版
+## 0.0.3 起的默认发布方式
 
-`0.0.3` 内置 `https://183.251.94.94:2223/desktop/manifests/downloads.json`。在「设置 → 偏好设置 → 更新」或应用菜单检查。自动检查默认开启，启动 5 至 60 秒后检查，之后约每 10 分钟检查。仅提示清单首条中高于当前版本的稳定版。用户确认后复查版本和地址，下载与本机匹配的完整 DMG 或 EXE，核对同名 `.sha256` 并定位到下载目录。请退出 RDAI 后手动覆盖安装，保留原用户目录。`0.0.1` 和 `0.0.2` 仍需从下载中心手动获取一次新包。
+Mac 和 Windows 在客户端中检查更新、确认下载、校验、安装和重启。已上线的 0.0.1 和 0.0.2 需要从[下载页](http://183.251.94.94:9900/download)手动安装一次新版。此前同版本的内部验收包也要重新安装。Mac 应先拖到有写权限的应用程序目录再启动。Windows 使用每用户安装器。
 
-此模式不执行文件、不在退出时安装、不使用差分。Mac 仅作 ad-hoc 签名，未做 Developer ID 签名及公证，Windows 无 Authenticode 签名。摘要仅核验文件一致性。客户端仅在更新专用会话中接受匹配的自签名证书。浏览器和系统可能拦截，不能要求用户关闭安全检查。更新服务器更换地址或证书前，先分发兼容新配置的过渡版。
+**用户操作**　启动 5 至 60 秒后，客户端会检查一次，此后约每 10 分钟检查一次。也可到「设置 → 偏好设置 → 更新」手动检查。发现新版本后点击更新按钮，客户端复查版本再下载，完成后点击「安装并重启」。如启用「退出时安装更新」，退出时安装且不自动打开。运行中任务、草稿保存或数据库备份失败会阻止安装。
 
-在已配置 `rsm183` 的 Mac 上准备 UTF-8 版的 `release-notes.txt`，写明变化、手动安装和签名限制。以下示例从已上架的 `0.0.3` 升至 `0.0.4`。业务登录地址沿用 0.0.2 的 9900 服务，更新流量单独走 2223。
+**分发**　内置源为 `https://183.251.94.94:2223/desktop/updates/stable/`。发布者上传完整文件和分块索引，启用对应平台的清单。客户端通过 Range 只请求变化的片段，并在本机还原、校验完整文件。Mac 从本地应用生成首次更新的 ZIP 和索引，后续复用缓存。Windows 复用 NSIS 保存的 installer.exe。缓存丢失、分块失败或旧缓存失效时可以回退到完整下载。客户端定时拉取清单，未使用常驻推送连接。
+
+**安全**　Mac 使用本地 ad-hoc 签名，无 Apple Developer ID 和公证。Windows 无 Authenticode。首次安装可能看到系统或浏览器警告。两端均校验固定证书、来源、版本、架构、Ed25519 清单签名和文件 SHA-512。Mac 不调用 Squirrel，在同卷解包，复核应用标识、版本和本地签名，通过原子交换安装。上一个应用暂存在 `~/Library/Caches/rdai-desktop-prod-updater/previous.bundle`，缓存跨卷时保留在应用旁的隐藏临时目录。Windows 执行校验后的每用户 NSIS 更新。不要关闭系统安全检查。
+
+**发布凭据**　发布机使用 `~/.config/rdai-desktop/keys/release-ed25519.pem`。私钥只供受控发布机使用，请在组织的密钥保管系统内加密备份。不得上传到代码仓库、下载服务器或写入安装包。客户端只内置公钥。丢失私钥将无法向现有客户端签发下一版。更换密钥、地址或证书前要先用现有信任链分发兼容过渡版。
+
+在已配置 `rsm183` 的 Mac 上，从桌面仓库根目录执行。提前准备 UTF-8 的 release-notes.txt。下例假设当前 Mac、Windows 和下载页都是 0.0.3。实际版本不同就分别填写对应前版。首次启用空的平台清单使用 `--from none`。
 
 ```sh
 export OPENCODE_RSM_DESKTOP_ORIGIN=http://183.251.94.94:9900
-bun run desktop:release --manual --version 0.0.4 --notes release-notes.txt
-bun run desktop:publish --manual --version 0.0.4
-bun run desktop:upload --manual --version 0.0.4
-bun run desktop:publish --manual --version 0.0.4 --verify
-# 先验收三个安装器，确认下载页当前版本为 0.0.3，再执行最后一步
-bun run desktop:publish --manual --version 0.0.4 --website --from 0.0.3
+bun run desktop:release --app-signed --version 0.0.4 --notes release-notes.txt
+bun run desktop:publish --app-signed --version 0.0.4
+bun run desktop:upload --app-signed --version 0.0.4
+bun run desktop:publish --app-signed --version 0.0.4 --verify
+# 验收后分别启用客户端更新
+bun run desktop:publish --app-signed --version 0.0.4 --activate mac --from 0.0.3
+bun run desktop:publish --app-signed --version 0.0.4 --activate win --from 0.0.3
+# 两端都启用并复核后再更新下载页
+bun run desktop:publish --app-signed --version 0.0.4 --website --from 0.0.3
 ```
 
-构建产生 `dist/rdai/<版本>/manual/` 下的 Mac arm64、Mac x64、Windows x64 安装器、三份摘要及本地报告。先部署同版本的 [host.mjs](script/distribution/README.md)。只有最后一步会同时更新手动客户端清单和下载页。切换后把线上 `releases.json` 同步到 rsmagent 项目，防止下次网站部署覆盖。撤回时恢复两份清单的上个快照，已下载的文件不受影响。手动模式拒绝 `--activate`，也不会修改签名版的自动安装通道。
+制品保存在 `dist/rdai/<版本>/app-signed/{mac,win}`。归档后禁止覆盖或补件。网站发布同时更新下载清单，需将同一份 releases.json 提交到 rsmagent 下载页源码。只在首次切换 0.0.3 时加 `--remove-test 2.4.5-test.20261210`。网站和应用更新是两次独立操作。暂停和恢复见后文。任何后续迁移至平台签名模式的过渡版本仍须提供当前客户端能验证的 Ed25519 清单。
 
-以后切换到正式签名包时，仍可通过网站清单向手动版用户提供首次覆盖安装的文件。用户安装带正式更新源的版本后才进入以下流程。
+## 旧手动安装模式
 
-## 签名自动安装版发布速查
+
+仅供维护使用。构建时指定 `--manual` 会内置 downloads.json，用户可从应用内下载完整安装器并手动覆盖安装。这种包没有差分和自动安装能力，不用于 0.0.3 稳定渠道。
+
+## 平台证书签名模式（独立流程）
 
 从桌面仓库根目录执行。发布机需要 Bun、SSH、SCP，以及已核对主机密钥并可使用密钥登录的 `rsm183` 主机别名。它指向 183 管理端，和 Git 仓库别名 `rsm183-git` 用途不同。无需 Gitea Token 或 `--git`。安装和维护服务器的步骤见[部署手册](script/distribution/README.md)。
 

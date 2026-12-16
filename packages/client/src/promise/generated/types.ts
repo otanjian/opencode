@@ -3030,8 +3030,6 @@ export type ConfigEntry =
           browser_stream_tunnel?: boolean
           rich_media?: boolean
           rsm_desktop?: boolean
-          rsm_model_sync?: boolean
-          rsm_chat_sync?: boolean
           video_generate?:
             | boolean
             | { model?: ConfigModelShort | { providerID: string; model: string; variant?: string } }

@@ -123,7 +123,10 @@ test("the website switches verified links together and rejects a stale page, a p
 
   const source = JSON.stringify({
     schemaVersion: 1,
-    releases: [{ version, releasedAt: "2026-12-12", notes: [], downloads: { "mac-arm64": { url } } }],
+    releases: [
+      { version, releasedAt: "2026-12-12", notes: [], downloads: { "mac-arm64": { url } } },
+      { version: "2.4.5-test.20261210", releasedAt: "2026-12-10", notes: [], downloads: {} },
+    ],
   })
 
   const current = source.replace(url, "https://old.example.com/v0.0.2/" + name)
@@ -146,7 +149,7 @@ test("the website switches verified links together and rejects a stale page, a p
     await distribute(root, sync)
     expect(await Bun.file(website).json()).toEqual(JSON.parse(source))
 
-    const publish = { ...sync, version: "0.0.3" }
+    const publish = { ...sync, version: "0.0.3", removeTest: "2.4.5-test.20261210" }
     const next = path.join(root, "releases", publish.version)
     const stable = path.join(root, "updates", "stable")
 
@@ -171,6 +174,10 @@ test("the website switches verified links together and rejects a stale page, a p
     await distribute(root, pause)
     await expect(distribute(root, publish)).rejects.toThrow()
     await distribute(root, { ...pause, op: "resume" })
+    await expect(distribute(root, { ...publish, removeTest: version })).rejects.toThrow()
+    await distribute(root, publish)
+    // Recover if the host stopped after publishing the manifest but before replacing the site file.
+    await Bun.write(website, current)
     await distribute(root, publish)
     await distribute(root, publish)
     const updated = await Bun.file(website).json()

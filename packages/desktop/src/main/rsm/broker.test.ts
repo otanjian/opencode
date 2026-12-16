@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { RsmModel } from "@opencode/schema/rsm-model"
+import { createHash } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { authorizationReturnUrl } from "../identity"
 import { openDatabase } from "../storage/database"
 import { createDesktopRuntime } from "./runtime"
 import { createAgentInstallations } from "./installations"
@@ -216,6 +218,114 @@ afterEach(() => {
 })
 
 describe("enterprise account broker", () => {
+  test.each([
+    { endpoint: "manifest", failures: 1, status: 409, expected: "ready", reads: 2 },
+    { endpoint: "manifest", failures: 2, status: 409, expected: "changed", reads: 2 },
+    { endpoint: "skills/package", failures: 1, status: 409, expected: "ready", reads: 2 },
+    { endpoint: "skills/package", failures: 2, status: 409, expected: "changed", reads: 2 },
+    { endpoint: "authorize", failures: 1, status: 409, expected: "ready", reads: 2 },
+    { endpoint: "authorize", failures: 2, status: 409, expected: "changed", reads: 2 },
+    { endpoint: "manifest", failures: 1, status: 403, expected: "forbidden", reads: 1 },
+  ])("refreshes an install once after $endpoint changes ($failures failures, $status)", async (scenario) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "rsm-install-refresh-"))
+    const database = openDatabase(path.join(dir, "drafts.sqlite"))
+    const installations = createAgentInstallations(database.db)
+    const scope = { origin: agent.origin, userId: "user-1", tenantId: "tenant-a" }
+    const digest = (text: string) => "sha256:" + createHash("sha256").update(text).digest("hex")
+    const file = { relative_path: "SKILL.md", size: 4, digest: digest("demo") }
+
+    const skill = {
+      resource_id: "local:sample",
+      name: "sample",
+      description: "Example",
+      digest: digest(file.relative_path + "\0" + file.digest + "\0" + file.size + "\x01"),
+      entrypoint: "SKILL.md",
+      required: true,
+      platform: process.platform === "win32" ? "win32" : "posix",
+      resources: [file],
+      dependencies: [],
+      missing_dependencies: [],
+    }
+
+    const manifest: RuntimeManifest = {
+      protocol_version: 1,
+      instance_id: "instance",
+      tenant_id: scope.tenantId,
+      agent_id: "one",
+      manifest_revision: "rev-1",
+      name: "Analyst",
+      description: "",
+      instructions: "Write a summary",
+      model_preference: null,
+      tools: [],
+      skills: [skill],
+      requirements: { tools_enumerated: true, withheld_skills: [], invalid_skills: [] },
+      compatibility: { executable: true, reason: "", unsupported: [] },
+    }
+
+    let failures = 0
+    agent.runtime = (url) => {
+      if (url.endsWith("/bootstrap"))
+        return json({ status: "success", data: { protocol_version: 1, instance_id: "instance" } })
+
+      if (url.endsWith("/" + scenario.endpoint) && failures++ < scenario.failures)
+        return json({ status: "error", code: "manifest_changed" }, scenario.status)
+
+      if (url.endsWith("/skills/package"))
+        return json({
+          status: "success",
+          data: {
+            agent_id: "one",
+            manifest_revision: "rev-1",
+            resource_id: skill.resource_id,
+            digest: skill.digest,
+            platform: skill.platform,
+            resources: [file],
+            entries: [{ ...file, body_base64: Buffer.from("demo").toString("base64") }],
+          },
+        })
+
+      if (url.endsWith("/authorize"))
+        return json({
+          status: "success",
+          data: {
+            allowed: true,
+            agent_id: "one",
+            manifest_revision: "rev-1",
+            intent: { kind: "model" },
+            skills: [{ resource_id: skill.resource_id, digest: skill.digest }],
+          },
+        })
+
+      return json({ status: "success", data: manifest })
+    }
+
+    const native = createDesktopRuntime({
+      root: dir,
+      home: dir,
+      command: async () => {
+        throw new Error("Installing must not start a model service")
+      },
+      credential: () => {},
+      changed: () => {},
+    })
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, { installations, runtime: native.activate })
+
+    try {
+      broker.login()
+      await waitFor(() => broker.status().launchPermissions)
+      expect((await broker.agentAction({ ...scope, id: "one", action: "install" })).status).toBe(scenario.expected)
+      expect(callsTo(agent, "/api/desktop/runtime/agents/one/manifest")).toHaveLength(scenario.reads)
+      expect(Object.keys(installations.list(scope))).toEqual(scenario.expected === "ready" ? ["one"] : [])
+    } finally {
+      broker.dispose()
+      native.dispose()
+      database.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   test("distinguishes an empty workbench from denied, malformed and stale team results", async () => {
     const { broker } = brokerOver(agent)
     expect(await broker.listWorkbench()).toEqual({ status: "expired" })
@@ -568,6 +678,33 @@ describe("enterprise account broker", () => {
     expect(broker.status().phase).toBe("signed-in")
     expect(html).toContain("Sign-in successful")
     expect(html).toContain("<script>")
+  })
+
+  test("sign-in offers the RDAI button and automatic launch in a verification build", async () => {
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      returnUrl: () => authorizationReturnUrl("prod", "main", "RDAI"),
+    })
+
+    broker.login()
+    const html = await waitFor(() => agent.browserPages[0])
+    expect(html).toContain('id="open-app" href="rongdaai://console/authorized?window=main">Open app</a>')
+    expect(html).toContain('window.location.assign(document.getElementById("open-app").href)')
+    expect(html).not.toContain("token-1")
+  })
+
+  test("returns directly to the initiating app when it has no registered URL scheme", async () => {
+    const focused: boolean[] = []
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      returnUrl: () => authorizationReturnUrl("prod", "main", "微信开发者工具"),
+      focus: () => focused.push(true),
+    })
+
+    broker.login()
+    const html = await waitFor(() => agent.browserPages[0])
+    expect(html).toContain("Sign-in successful")
+    expect(html).not.toContain("window.location.assign")
+    expect(focused).toEqual([true])
   })
 
   test.each(["token", "me"] as const)("shows a failed browser callback when %s fails", async (stage) => {
@@ -1043,6 +1180,36 @@ describe("enterprise account broker", () => {
     }
   })
 
+  test.each([false, true])("keeps the account workspace without a model; model sync: %s", async (modelSync) => {
+    const starts: unknown[] = []
+    const stopped: boolean[] = []
+    agent.runtime = () => json({ status: "success", data: { protocol_version: 1, instance_id: "instance-1" } })
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      modelSync,
+      account: {
+        start: async (identity) => {
+          starts.push(identity)
+
+          return true
+        },
+        stop: () => stopped.push(true),
+        endpoint: () => undefined,
+      },
+    })
+
+    broker.login()
+    await waitFor(() => broker.status().launchPermissions)
+
+    if (modelSync) await waitFor(() => (broker.status().model.status === "failed" ? true : undefined))
+    expect(starts).toEqual([{ origin: agent.origin, instanceId: "instance-1", userId: "user-1", tenantId: "tenant-a" }])
+    expect(callsTo(agent, "/api/desktop/runtime/model-config")).toHaveLength(modelSync ? 1 : 0)
+    expect(stopped).toHaveLength(0)
+    broker.logout()
+    expect(stopped).toHaveLength(1)
+    broker.dispose()
+  })
+
   test("syncs the managed model after sign-in without exposing its key", async () => {
     const applied: (RsmModel.Managed | null)[] = []
     const starts: unknown[] = []
@@ -1066,6 +1233,7 @@ describe("enterprise account broker", () => {
     })
 
     agent.model = () => json({ status: "success", data: managed })
+    agent.runtime = () => json({ status: "success", data: { protocol_version: 1, instance_id: "instance-1" } })
 
     broker.login()
 
@@ -1087,6 +1255,7 @@ describe("enterprise account broker", () => {
     expect(callTo(agent, "/api/desktop/runtime/model-config")?.headers.get("authorization")).toBe("Bearer token-1")
     expect(callTo(agent, "/api/desktop/runtime/model-config")?.headers.get("x-tenant-id")).toBe("tenant-a")
     expect(applied).toEqual([managed])
+    await waitFor(() => (starts.length === 1 ? true : undefined))
     expect(starts).toEqual([{ origin: agent.origin, instanceId: "instance-1", userId: "user-1", tenantId: "tenant-a" }])
     expect(ready.runtimes).toContainEqual({
       key: "rsm-account",

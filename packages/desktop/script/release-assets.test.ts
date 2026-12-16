@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { createHash } from "node:crypto"
+import { createHash, generateKeyPairSync } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -79,6 +79,10 @@ test.each([
     const saved = path.join(dir, "release.json")
     await Bun.write(saved, JSON.stringify(report))
     const plan = await releasePlan(dir, version, os)
+    await expect(releasePlan(dir, version, os, true)).rejects.toThrow("signature")
+    await expect(
+      writeFeed(dir, version, targets, "Wrong signer", generateKeyPairSync("ed25519").privateKey),
+    ).rejects.toThrow("signature")
     expect(plan.assets).toHaveLength(ext === "zip" ? 12 : 8)
     expect(plan.file).toEqual(manifest)
     expect(plan.manifest.releaseNotes).toBe("Two architectures")

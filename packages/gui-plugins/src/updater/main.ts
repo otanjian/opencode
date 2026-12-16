@@ -193,15 +193,15 @@ const setup: Plugin.MainSetup = async (ctx) => {
     }
 
     if (state.status !== "ready" && state.status !== "download-required") return
-    const manual = state.status === "download-required"
+    const download = state.status === "download-required"
 
     const response = yield* promise(() =>
       dialog.showMessageBox({
         type: "info",
-        message: manual ? `RDAI ${state.version}` : ctx.t("dialog.ready.message", { version: state.version }),
-        detail: manual ? ctx.t("manual.description") : undefined,
-        title: ctx.t(manual ? "check.title" : "dialog.ready.title"),
-        buttons: [ctx.t(manual ? "action.download" : "dialog.restart"), ctx.t("dialog.later")],
+        message: download ? `RDAI ${state.version}` : ctx.t("dialog.ready.message", { version: state.version }),
+        detail: feed?.manual ? ctx.t("manual.description") : undefined,
+        title: ctx.t(download ? "check.title" : "dialog.ready.title"),
+        buttons: [ctx.t(download ? "action.download" : "dialog.restart"), ctx.t("dialog.later")],
         defaultId: 0,
         cancelId: 1,
       }),

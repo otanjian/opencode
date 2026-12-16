@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 import { copyFile, mkdir, mkdtemp, rename, rm } from "node:fs/promises"
+import { createPrivateKey } from "node:crypto"
+import { homedir } from "node:os"
 import { parseArgs } from "node:util"
 import path from "node:path"
 import { updateArtifact, updateSource, updateVersion } from "@opencode/util/desktop-update"
@@ -15,6 +17,7 @@ const options = parseArgs({
     notes: { type: "string" },
     feed: { type: "string" },
     manual: { type: "boolean" },
+    "app-signed": { type: "boolean" },
     "test-sign": { type: "boolean" },
   },
 }).values
@@ -31,7 +34,11 @@ const feed = options.feed ?? (channel === "prod" ? "rdai-stable-updates" : "rdai
 
 const manual = !!options.manual
 
-const targets = manual ? ["darwin-arm64", "darwin-x64", "windows-x64"] : (options.target ?? [getCurrentCli().target])
+const appSigned = !!options["app-signed"]
+
+const cross = manual || appSigned
+
+const targets = cross ? ["darwin-arm64", "darwin-x64", "windows-x64"] : (options.target ?? [getCurrentCli().target])
 
 const mac = process.platform === "darwin"
 
@@ -45,11 +52,11 @@ const notes = new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(op
 
 if (!notes || notes.includes("\uFFFD")) throw new Error("Provide non-empty UTF-8 release notes")
 
-if (manual && (!mac || preview || channel !== "prod" || options.feed || options.target))
-  throw new Error("Build all manual installers on macOS with a stable version and no feed, target or test identity")
+if (cross && (!mac || preview || channel !== "prod" || options.feed || options.target || (manual && appSigned)))
+  throw new Error("Choose --manual or --app-signed on macOS with a stable version and no feed, target or test identity")
 
 if (
-  !manual &&
+  !cross &&
   (!["darwin", "win32"].includes(process.platform) || targets.some((t) => getCurrentCli(t).os !== process.platform))
 )
   throw new Error("Run the release on its native macOS or Windows host")
@@ -67,7 +74,7 @@ if (
 )
   throw new Error("Test signing requires a separate beta feed, RDAI_MAC_KEYCHAIN and RDAI_TEST_IDENTITY")
 
-if (!manual && !preview && mac && (!process.env.RDAI_NOTARY_PROFILE || !process.env.RDAI_MAC_KEYCHAIN))
+if (!cross && !preview && mac && (!process.env.RDAI_NOTARY_PROFILE || !process.env.RDAI_MAC_KEYCHAIN))
   throw new Error("Set RDAI_MAC_KEYCHAIN with a Developer ID Application identity and RDAI_NOTARY_PROFILE")
 
 if (
@@ -80,27 +87,31 @@ const url = updateSource(channel, feed)
 
 const releases = path.join(root, "dist", "rdai", version)
 
-const output = path.join(releases, manual ? "manual" : mac ? "mac" : "win")
+const output = path.join(releases, appSigned ? "app-signed" : manual ? "manual" : mac ? "mac" : "win")
+
+const key = appSigned
+  ? createPrivateKey(await Bun.file(path.join(homedir(), ".config/rdai-desktop/keys/release-ed25519.pem")).text())
+  : undefined
 
 await mkdir(releases, { recursive: true })
 
-if (await Bun.file(path.join(output, "release.json")).exists()) throw new Error(`Release already built in ${output}`)
+if (await Bun.file(path.join(output, appSigned ? "mac" : "", "release.json")).exists())
+  throw new Error(`Release already built in ${output}`)
 
 const work = await mkdtemp(path.join(releases, ".build-"))
 
-const artifacts = path.join(work, "release")
-
-await mkdir(artifacts)
+const bundle = path.join(work, "release")
 
 const env = {
   ...process.env,
   OPENCODE_CHANNEL: channel === "prod" ? "latest" : channel,
   OPENCODE_RSM_DESKTOP: "1",
   OPENCODE_VERSION: version,
-  OPENCODE_DRY_RUN: String(manual || preview),
+  OPENCODE_DRY_RUN: String(cross || preview),
   OPENCODE_DESKTOP_APP: "",
   RDAI_CLI_DIR: path.join(work, "cli"),
   RDAI_MANUAL_UPDATES: manual ? "1" : "",
+  RDAI_APP_SIGNED: appSigned ? "1" : "",
   RDAI_UPDATE_FEED: manual ? "" : feed,
   RDAI_RELEASE_NOTES: notes,
   RDAI_TEST_IDENTITY: preview ? process.env.RDAI_TEST_IDENTITY : "",
@@ -123,6 +134,8 @@ try {
   for (const target of targets) {
     const cli = getCurrentCli(target)
     const darwin = cli.os === "darwin"
+    const artifacts = appSigned ? path.join(bundle, darwin ? "mac" : "win") : bundle
+    await mkdir(artifacts, { recursive: true })
     const files = engineFiles(cli.os)
     const name = `${darwin ? "mac" : "win"}-${cli.cpu}`
     const stage = path.join(work, name)
@@ -156,7 +169,7 @@ try {
       const app = path.join(payload, "app")
       const stageInstaller = stage + "-installer"
 
-      if (!manual) {
+      if (!cross) {
         await verifyWindows(path.join(app, channel === "prod" ? "RDAI.exe" : "RDAI Beta.exe"))
         await verifyWindows(path.join(app, "resources", files.engine))
         await verifyWindows(path.join(app, "resources", files.pty))
@@ -169,7 +182,7 @@ try {
       })
       const installer = path.join(stageInstaller, "artifacts", `${prefix}-${name}.exe`)
 
-      if (!manual) await verifyWindows(installer)
+      if (!cross) await verifyWindows(installer)
       await copyFile(installer, path.join(artifacts, updateArtifact(version, name, "exe")))
     }
 
@@ -183,25 +196,31 @@ try {
     await run(root, [
       "node",
       ".github/release/blockmap.mjs",
-      path.join(artifacts, updateArtifact(version, name, mac ? "zip" : "exe")),
+      path.join(artifacts, updateArtifact(version, name, darwin ? "zip" : "exe")),
     ])
     names.push(name)
   }
 
-  const report = manual
-    ? { version, manual, notes }
-    : {
-        version,
-        targets: names,
-        channel,
-        feed,
-        url,
-        preview,
-        manifest: await writeFeed(artifacts, version, names, notes),
-      }
+  for (const platform of appSigned ? ["mac", "win"] : [""]) {
+    const artifacts = path.join(bundle, platform)
+    const targets = names.filter((name) => name.startsWith(platform))
 
-  await Bun.write(path.join(artifacts, "release.json"), JSON.stringify(report, null, 2) + "\n")
-  await rename(artifacts, output)
+    const report = manual
+      ? { version, manual, notes }
+      : {
+          version,
+          targets,
+          channel,
+          feed,
+          url,
+          preview,
+          manifest: await writeFeed(artifacts, version, targets, notes, key),
+        }
+
+    await Bun.write(path.join(artifacts, "release.json"), JSON.stringify(report, null, 2) + "\n")
+  }
+
+  await rename(bundle, output)
   console.log(`RDAI release ready in ${output}`)
 } finally {
   await rm(work, { recursive: true, force: true })
