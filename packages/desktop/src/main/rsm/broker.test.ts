@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { authorizationReturnUrl } from "../identity"
 import { openDatabase } from "../storage/database"
 import { createDesktopRuntime } from "./runtime"
 import { createAgentInstallations } from "./installations"
@@ -679,11 +680,23 @@ describe("enterprise account broker", () => {
     expect(html).toContain("<script>")
   })
 
+  test("sign-in offers the RDAI button and automatic launch in a verification build", async () => {
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      returnUrl: () => authorizationReturnUrl("prod", "main", "RDAI"),
+    })
+
+    broker.login()
+    const html = await waitFor(() => agent.browserPages[0])
+    expect(html).toContain('id="open-app" href="rongdaai://console/authorized?window=main">Open app</a>')
+    expect(html).toContain('window.location.assign(document.getElementById("open-app").href)')
+    expect(html).not.toContain("token-1")
+  })
+
   test("returns directly to the initiating app when it has no registered URL scheme", async () => {
     const focused: boolean[] = []
 
     const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
-      returnUrl: () => undefined,
+      returnUrl: () => authorizationReturnUrl("prod", "main", "微信开发者工具"),
       focus: () => focused.push(true),
     })
 

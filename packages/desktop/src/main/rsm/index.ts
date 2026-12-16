@@ -12,7 +12,8 @@ import { RsmSapChanged, RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
 import { getLastFocusedWindow, getRendererWindows, getWindowID } from "../windows"
 import { focusWindow } from "../windows/focus"
-import { APP_SCHEME } from "../constants"
+import { APP_NAME, APP_SCHEME, CHANNEL } from "../constants"
+import { authorizationReturnUrl } from "../identity"
 import { DesktopStorage } from "../storage"
 import { createAgentInstallations } from "./installations"
 import { createRsmBroker } from "./broker"
@@ -76,16 +77,15 @@ export const layer = Layer.effect(
       openExternal: (url) => shell.openExternal(url),
       focus: () => focusWindow(getLastFocusedWindow(), app),
       returnUrl: () => {
-        if (
-          !app.isPackaged ||
-          process.env.OPENCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION === "1" ||
-          !app.isDefaultProtocolClient(APP_SCHEME)
-        )
-          return
         const window = getLastFocusedWindow()
 
-        // This existing return route only focuses a window; authentication stays on the loopback connection.
-        return `${APP_SCHEME}://console/authorized?window=${encodeURIComponent((window && getWindowID(window)) ?? "rsm")}`
+        // A verification process can open the installed app without claiming its protocol.
+        const handler =
+          app.isPackaged && app.isDefaultProtocolClient(APP_SCHEME)
+            ? APP_NAME
+            : app.getApplicationNameForProtocol(`${APP_SCHEME}://console/authorized`)
+
+        return authorizationReturnUrl(CHANNEL, (window && getWindowID(window)) ?? "rsm", handler)
       },
       onChange: broadcast,
       modelSync: true,

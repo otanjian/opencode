@@ -21,6 +21,14 @@ export function resolveIdentity(channel: Channel, packaged: boolean) {
   }
 }
 
+export function authorizationReturnUrl(channel: Channel, window: string, handler: string) {
+  const identity = brandChannel(channel)
+
+  if (handler !== identity.displayName) return
+
+  return `${identity.scheme}://console/authorized?window=${encodeURIComponent(window)}`
+}
+
 export function isCollidingDevShortcut(
   shortcut: { readonly appUserModelId?: string; readonly target: string },
   appUserModelID: string,
