@@ -141,7 +141,6 @@ export function createComposerControls(input: { model?: ModelSelection; sessionI
 export function createComposerModelSelection(input: {
   agent: () => { name: string; model?: ModelKey; variant?: string } | undefined
 }) {
-  const sdk = useWorkspaceLocation()
   const models = useModels()
   const local = useLocal()
   const prompt = useComposerState()
@@ -160,31 +159,24 @@ export function createComposerModelSelection(input: {
       },
     ),
   )
-  const providers = useProviders(() => sdk().directory)
-  const connected = createMemo(() => new Set(providers.connected().map((item) => item.id)))
+  // The raw catalog includes models the picker and submit path do not offer.
+  const valid = (model: Pick<ModelKey, "providerID" | "modelID">) => !!models.find(model)
 
-  const valid = (model: Pick<ModelKey, "providerID" | "modelID">) => {
-    const provider = providers.all().get(model.providerID)
-
-    return !!provider?.models[model.modelID] && connected().has(model.providerID)
-  }
-
-  const recent = () => models.recent.list().find(valid)
-
-  const fallback = () =>
-    providers.connected().flatMap((provider) => {
-      const modelID = Object.values(provider.models)[0]?.id
-
-      return modelID ? [{ providerID: provider.id, modelID }] : []
-    })[0]
-
-  const key = () => {
+  const key = createMemo(() => {
     if (!configuredModel.ready()) return
 
-    return [prompt.model.current(), input.agent()?.model, configuredModel(), recent(), fallback()].find(
+    const selected = [prompt.model.current(), input.agent()?.model, configuredModel()].find(
       (item): item is ModelKey => !!item && valid(item),
     )
-  }
+
+    if (selected) return selected
+    const recent = models.recent.list().find(valid)
+
+    if (recent) return recent
+    const first = models.list()[0]
+
+    return first && { providerID: first.provider.id, modelID: first.id }
+  })
 
   const current = () => {
     const item = key()

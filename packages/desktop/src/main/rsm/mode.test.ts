@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { rsmDefaultOrigin } from "../../shared/ipc-rpc/rsm"
-import { enterpriseEnabled, modelSyncEnabled, resolveEnterpriseClientID, resolveEnterpriseOrigin } from "./mode"
+import { enterpriseEnabled, resolveEnterpriseClientID, resolveEnterpriseOrigin } from "./mode"
 
 describe("enterprise mode", () => {
   test.each([
@@ -33,27 +33,6 @@ describe("enterprise mode", () => {
     expect(enterpriseEnabled("-rsm_desktop,rsm_desktop")).toBe(false)
     expect(enterpriseEnabled("-rsm_desktop")).toBe(false)
     expect(enterpriseEnabled("rsm-something")).toBe(false)
-  })
-
-  test("syncs the default model in local and dev builds unless a release or opt-out says otherwise", () => {
-    expect(modelSyncEnabled({}, "local")).toBe(true)
-    expect(modelSyncEnabled({}, "dev")).toBe(true)
-    expect(modelSyncEnabled({}, "release")).toBe(false)
-    expect(modelSyncEnabled({ OPENCODE_CHANNEL: "dev" }, undefined)).toBe(true)
-    expect(modelSyncEnabled({ OPENCODE_CHANNEL: "release" }, undefined)).toBe(false)
-  })
-
-  test("lets OPENCODE_FLAGS enable or disable the model sync on any build", () => {
-    expect(modelSyncEnabled({ OPENCODE_FLAGS: "rsm_model_sync" }, "release")).toBe(true)
-    expect(modelSyncEnabled({ OPENCODE_FLAGS: "all" }, "release")).toBe(true)
-    expect(modelSyncEnabled({ OPENCODE_FLAGS: "all,-rsm_model_sync" }, "dev")).toBe(false)
-    expect(modelSyncEnabled({ OPENCODE_FLAGS: "-rsm_model_sync" }, "local")).toBe(false)
-    expect(modelSyncEnabled({ OPENCODE_FLAGS: "rsm_desktop" }, "release")).toBe(false)
-  })
-
-  test("syncs the managed model by default in an enterprise build", () => {
-    expect(modelSyncEnabled({}, "release", true)).toBe(true)
-    expect(modelSyncEnabled({ OPENCODE_FLAGS: "-rsm_model_sync" }, "release", true)).toBe(false)
   })
 
   test("defaults to production and accepts a tenant test environment", () => {

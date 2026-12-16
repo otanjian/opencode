@@ -614,8 +614,10 @@ test("a configured free model falls back to an offered model", () => {
     config: { providerID: "opencode", model: "a" },
   })
 
-  const { local } = f.mount()
+  const { local, composer } = f.mount(true)
   expect(local.model.current()?.id).toBe("b")
+  expect(composer?.key()).toEqual({ providerID: "opencode", modelID: "b" })
+  expect(composer?.current()?.id).toBe("b")
 })
 
 test("recents skip free models instead of selecting them", () => {
@@ -624,8 +626,9 @@ test("recents skip free models instead of selecting them", () => {
     { providerID: "opencode", modelID: "a" },
     { providerID: "opencode", modelID: "c" },
   ])
-  const { local } = f.mount()
+  const { local, composer } = f.mount(true)
   expect(local.model.current()?.id).toBe("c")
+  expect(composer?.current()?.id).toBe("c")
 })
 
 test("keeps an explicitly chosen free model rather than replacing it with another", () => {
@@ -641,7 +644,8 @@ test("keeps an explicitly chosen free model rather than replacing it with anothe
 
 test("no offered model leaves the selection empty", () => {
   const f = fixture({ provider: "opencode" })
-  const { local } = f.mount()
+  const { local, composer } = f.mount(true)
   expect(local.model.list()).toEqual([])
   expect(local.model.current()).toBeUndefined()
+  expect(composer?.key()).toBeUndefined()
 })

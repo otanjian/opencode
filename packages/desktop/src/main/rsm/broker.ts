@@ -59,7 +59,8 @@ export type RsmBrokerOptions = {
   /** Open the system browser. Rejects when no browser could be launched, which ends the attempt. */
   readonly openExternal: (url: string) => Promise<void>
   /** A credential-free link that returns to the window starting this sign-in. */
-  readonly returnUrl?: () => string
+  readonly returnUrl?: () => string | undefined
+  readonly focus?: () => void
   /** Every new snapshot, for the windows; the caller decides how to reach them. */
   readonly onChange: (status: RsmStatus) => void
   /** How long the whole browser round trip may take; the default is the production bound. */
@@ -68,7 +69,7 @@ export type RsmBrokerOptions = {
   readonly modelSync?: boolean
   /** Installs or releases the in-memory snapshot in every local service; never persisted. */
   readonly modelConfig?: (config: RsmModel.Managed | null) => void
-  /** The account's own ordinary service; it starts once a snapshot is active and stops when it is released. */
+  /** The account's own ordinary service; it follows the verified account and tenant. */
   readonly account?: {
     start(identity: {
       readonly origin: string
@@ -180,6 +181,9 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       options.chatSync?.stop()
       refresh?.controller.abort()
       refresh = undefined
+
+      if (identityChanged || next.state.status !== "signed-in" || next.state.permission.status !== "verified")
+        options.account?.stop()
     }
 
     state = next.state
@@ -248,6 +252,8 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     }
 
     active.server.close()
+
+    if (status === "complete" && !active.returnUrl) options.focus?.()
   }
 
   async function authorize(attempt: number) {
@@ -461,19 +467,10 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
   function applyModel(config: RsmModel.Managed) {
     options.modelConfig?.(config)
-    void options.account
-      ?.start({
-        origin,
-        instanceId: config.instance_id,
-        userId: config.user_id,
-        tenantId: config.tenant_id,
-      })
-      .catch(() => false)
   }
 
   function clearModel() {
     options.modelConfig?.(null)
-    options.account?.stop()
   }
 
   async function revoke(attempt: number, token: string) {
@@ -520,13 +517,17 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     const installed = options.installations?.list(scope) ?? {}
 
     const instance =
-      options.runtime || options.resourceRoot
+      options.runtime || options.account || options.resourceRoot
         ? await readRuntimeInstance(scope.origin, token, signal)
         : ({ status: "runtime-missing" } as const)
 
     if (signal.aborted) return { status: "failed" }
 
     if (instance.status === "expired") return { status: "expired" }
+
+    // The account workspace belongs to the session, even without a server-managed model.
+    if (instance.status === "ready")
+      void options.account?.start({ ...scope, instanceId: instance.instanceId }).catch(() => false)
 
     const directory = options.resourceRoot
       ? syncCatalog(
@@ -868,6 +869,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
     dispose() {
       options.chatSync?.stop()
+      options.account?.stop()
       agentScope.abort()
       abortRequest()
       abortModel()

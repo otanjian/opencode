@@ -5,13 +5,13 @@ import path from "node:path"
 import { DesktopCli } from "../service/desktop-cli"
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import { createDesktopRuntime } from "./runtime"
-import { chatSyncEnabled, modelSyncEnabled } from "./mode"
 import { createChatSync } from "./sync"
 import { createSyncSources } from "./sync-sources"
 import { Context, Effect, Layer } from "effect"
 import { RsmSapChanged, RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
 import { getLastFocusedWindow, getRendererWindows, getWindowID } from "../windows"
+import { focusWindow } from "../windows/focus"
 import { APP_SCHEME } from "../constants"
 import { DesktopStorage } from "../storage"
 import { createAgentInstallations } from "./installations"
@@ -56,7 +56,7 @@ export const layer = Layer.effect(
       credential: SidecarCredentials.enterprise,
       changed: () => broadcast(broker.status()),
       mcp: (manifest) => sap.servers(manifest),
-      sync: { enabled: chatSyncEnabled(process.env), sources: createSyncSources(storage.db), installations },
+      sync: { sources: createSyncSources(storage.db), installations },
     })
 
     function broadcastSap() {
@@ -74,26 +74,31 @@ export const layer = Layer.effect(
       runtime: runtime.activate,
       installations,
       openExternal: (url) => shell.openExternal(url),
+      focus: () => focusWindow(getLastFocusedWindow(), app),
       returnUrl: () => {
+        if (
+          !app.isPackaged ||
+          process.env.OPENCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION === "1" ||
+          !app.isDefaultProtocolClient(APP_SCHEME)
+        )
+          return
         const window = getLastFocusedWindow()
 
         // This existing return route only focuses a window; authentication stays on the loopback connection.
         return `${APP_SCHEME}://console/authorized?window=${encodeURIComponent((window && getWindowID(window)) ?? "rsm")}`
       },
       onChange: broadcast,
-      modelSync: modelSyncEnabled(process.env, undefined, import.meta.env.OPENCODE_RSM_DESKTOP === true),
+      modelSync: true,
       modelConfig: runtime.setModelConfig,
       account: runtime.account,
       resourceRoot,
       invalidate: runtime.invalidate,
-      chatSync: chatSyncEnabled(process.env)
-        ? createChatSync({
-            command: async () => (await Effect.runPromise(cli.resolve)).command,
-            sources: runtime.syncSources,
-            changed: () => broadcast(broker.status()),
-            expired: () => broker.expireSession(),
-          })
-        : undefined,
+      chatSync: createChatSync({
+        command: async () => (await Effect.runPromise(cli.resolve)).command,
+        sources: runtime.syncSources,
+        changed: () => broadcast(broker.status()),
+        expired: () => broker.expireSession(),
+      }),
     })
 
     // The SAP gateways start with the desktop; their state is observable from Settings > Account.

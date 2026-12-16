@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { installSkill } from "./packages"
 import { createDesktopRuntime, managedDocument } from "./runtime"
+import { ConfigNormalize } from "../../../../core/src/config/normalize"
 
 function fixture(paths = ["SKILL.md", "scripts/example.txt"]) {
   const digest = (text: string) => "sha256:" + createHash("sha256").update(text).digest("hex")
@@ -230,14 +231,31 @@ test("the managed runtime document carries the model metadata and never the key"
   })
 
   expect(document.model).toBe("rsm/deepseek-chat")
-  expect(document.provider.rsm.package).toBe("@opencode/ai/providers/deepseek")
-  expect(document.provider.rsm.settings).toEqual({ baseURL: "https://api.deepseek.example/v1" })
-  expect(document.provider.rsm.models["deepseek-chat"]).toEqual({
+  expect(document.providers.rsm.package).toBe("@opencode/ai/providers/deepseek")
+  expect(document.providers.rsm.settings).toEqual({ baseURL: "https://api.deepseek.example/v1" })
+  expect(document.providers.rsm.models["deepseek-chat"]).toEqual({
     name: "DeepSeek Chat",
     capabilities: { tools: false, input: ["text", "image"], output: ["text"], temperature: false },
     limit: { context: 65536, output: 8192 },
   })
   expect(JSON.stringify(document)).not.toContain("sk-synthetic-desktop-model-key")
+  expect(ConfigNormalize.normalize(document)).toMatchObject({
+    type: "normalized",
+    diagnostics: [],
+    encoded: {
+      providers: {
+        rsm: {
+          package: "@opencode/ai/providers/deepseek",
+          settings: { baseURL: "https://api.deepseek.example/v1" },
+          models: {
+            "deepseek-chat": {
+              capabilities: { tools: false, input: ["text", "image"], output: ["text"], temperature: false },
+            },
+          },
+        },
+      },
+    },
+  })
 })
 
 test("an agent bound to local MCP servers receives them in its runtime document", async () => {

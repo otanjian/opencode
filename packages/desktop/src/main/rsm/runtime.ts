@@ -54,7 +54,7 @@ export function managedDocument(
     $schema: "https://opencode.ai/config.json",
     ...mcpSection(mcp),
     model: `${RsmModel.providerID}/${config.model.id}`,
-    provider: {
+    providers: {
       [RsmModel.providerID]: {
         name: config.provider.name,
         package: RsmModel.packages[config.provider.protocol],
@@ -96,7 +96,6 @@ export function createDesktopRuntime(options: {
   /** Local MCP servers an agent may use, keyed by the names its binding also lists. */
   mcp?: (manifest: RuntimeManifest) => McpServers | undefined
   sync?: {
-    enabled: boolean
     sources: ReturnType<typeof createSyncSources>
     installations: NonNullable<RsmBrokerOptions["installations"]>
   }
@@ -338,7 +337,7 @@ export function createDesktopRuntime(options: {
             OPENCODE_SERVER_PASSWORD: password,
             OPENCODE_DB: path.join(root, "sessions.db"),
             OPENCODE_RSM_BRIDGE: "1",
-            OPENCODE_RSM_SYNC_IDENTITY: options.sync?.enabled ? JSON.stringify(owner) : undefined,
+            OPENCODE_RSM_SYNC_IDENTITY: JSON.stringify(owner),
             OPENCODE_CONFIG_PROJECT_DISABLE: "1",
             OPENCODE_DISABLE_CLAUDE_CODE: "1",
             OPENCODE_CONFIG_DIR: config,
@@ -573,14 +572,12 @@ export function createDesktopRuntime(options: {
           OPENCODE_SERVER_PASSWORD: password,
           OPENCODE_DB: path.join(root, "sessions.db"),
           OPENCODE_RSM_BRIDGE: "1",
-          OPENCODE_RSM_SYNC_IDENTITY: options.sync?.enabled
-            ? JSON.stringify({
-                origin: input.origin,
-                instance_id: input.instanceId,
-                user_id: input.userId,
-                tenant_id: input.tenantId,
-              })
-            : undefined,
+          OPENCODE_RSM_SYNC_IDENTITY: JSON.stringify({
+            origin: input.origin,
+            instance_id: input.instanceId,
+            user_id: input.userId,
+            tenant_id: input.tenantId,
+          }),
           OPENCODE_RSM_BRIDGE_MODE: "account",
           OPENCODE_CONFIG_PROJECT_DISABLE: "1",
           OPENCODE_DISABLE_CLAUDE_CODE: "1",

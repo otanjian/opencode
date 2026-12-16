@@ -20,51 +20,6 @@ export function enterpriseEnabled(flags: string | undefined, bundledDefault = fa
 }
 
 /**
- * Whether the desktop syncs the account's managed default model.
- *
- * The flag follows the repository defaults: on in local and dev builds, off in releases, overridable through
- * `OPENCODE_FLAGS` like every other flag. An enterprise build is the exception: the managed model is the product's
- * own model source there, so it syncs unless the flag is turned off explicitly. It is independent of `rsm_desktop`,
- * which only reveals enterprise settings.
- */
-export function modelSyncEnabled(env: NodeJS.ProcessEnv, channel?: string, bundledDefault = false) {
-  return syncEnabled("rsm_model_sync", env, channel, bundledDefault)
-}
-
-export function chatSyncEnabled(env: NodeJS.ProcessEnv, channel?: string) {
-  return syncEnabled("rsm_chat_sync", env, channel)
-}
-
-function syncEnabled(
-  flag: "rsm_model_sync" | "rsm_chat_sync",
-  env: NodeJS.ProcessEnv,
-  channel?: string,
-  bundledDefault = false,
-) {
-  const tokens = (env.OPENCODE_FLAGS ?? "")
-    .split(",")
-    .map((token) => token.trim())
-    .filter(Boolean)
-
-  if (tokens.includes(`-${flag}`)) return false
-
-  if (tokens.includes(flag) || tokens.includes("all")) return true
-
-  const build = channel ?? env.OPENCODE_CHANNEL ?? desktopChannel()
-
-  return bundledDefault || build === "local" || build === "dev"
-}
-
-/** The channel electron-vite embeds in the main bundle; absent when this module runs outside the desktop build. */
-function desktopChannel(): string | undefined {
-  try {
-    return import.meta.env?.OPENCODE_CHANNEL
-  } catch {
-    return undefined
-  }
-}
-
-/**
  * The enterprise origin the build points at by default. The default is the production environment; a build or a
  * test environment can point `OPENCODE_RSM_DESKTOP_ORIGIN` at another one, and the sign-in screen can enter one.
  */
