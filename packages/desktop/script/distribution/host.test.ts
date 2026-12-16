@@ -119,7 +119,9 @@ test("the website switches verified links together and rejects a stale page, a p
   const downloads = path.join(root, "manifests/downloads.json")
   const version = "0.0.2"
   const name = "RDAI-0.0.2-mac-arm64.dmg"
-  const url = "https://183.251.94.94:2223/desktop/releases/0.0.2/" + name
+  const digest = createHash("sha256").update("same bytes").digest("hex")
+  const link = name + "?build=" + digest.slice(0, 12)
+  const url = "https://183.251.94.94:2223/desktop/releases/0.0.2/" + link
 
   const source = JSON.stringify({
     schemaVersion: 1,
@@ -129,7 +131,7 @@ test("the website switches verified links together and rejects a stale page, a p
     ],
   })
 
-  const current = source.replace(url, "https://old.example.com/v0.0.2/" + name)
+  const current = source.replace(url, "https://old.example.com/v0.0.2/" + link)
   const sync = { op: "website", version, from: version } as const
 
   try {
@@ -141,7 +143,14 @@ test("the website switches verified links together and rejects a stale page, a p
     expect(await Bun.file(website).text()).toBe(current)
     const artifact = path.join(root, "releases", version, name)
     await Bun.write(artifact, "same bytes")
-    await Bun.write(artifact + ".sha256", createHash("sha256").update("same bytes").digest("hex") + "  " + name)
+    await Bun.write(artifact + ".sha256", digest + "  " + name)
+    await Bun.write(website, current.replace("?build=", "?redirect="))
+    await expect(distribute(root, sync)).rejects.toThrow("Invalid website asset")
+    const stale = source.replace(digest.slice(0, 12), "000000000000")
+    await Bun.write(website, stale)
+    await Bun.write(downloads, stale)
+    await expect(distribute(root, sync)).rejects.toThrow("Unexpected website build")
+    await Bun.write(downloads, source)
     await Bun.write(website, current.replace("2026-12-12", "2026-12-13"))
     await expect(distribute(root, sync)).rejects.toThrow()
     await Bun.write(website, current)

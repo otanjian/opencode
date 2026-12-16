@@ -153,7 +153,10 @@ async function website(root: string, input: Site) {
       for (const entry of Object.values(row.downloads)) {
         const name = entry.url.split("/").at(-1)
 
-        if (!name?.startsWith("RDAI-" + row.version + "-") || !/^RDAI-[0-9a-z.-]+\.(dmg|exe)$/.test(name))
+        if (
+          !name?.startsWith("RDAI-" + row.version + "-") ||
+          !/^RDAI-[0-9a-z.-]+\.(dmg|exe)(\?build=[0-9a-f]{12})?$/.test(name)
+        )
           throw new Error("Invalid website asset")
         entry.url = releaseRoot + "/" + row.version + "/" + name
       }
@@ -193,8 +196,12 @@ async function website(root: string, input: Site) {
     }
 
     for (const item of Object.values(snapshot.releases[0].downloads)) {
-      const file = path.join(dir, path.basename(item.url))
+      // Same-version replacements use a digest in the browser URL to avoid immutable caches.
+      const url = new URL(item.url)
+      const file = path.join(dir, path.basename(url.pathname))
       const sum = (await readFile(file + ".sha256", "utf8")).trimEnd()
+
+      if (url.search && url.search !== "?build=" + sum.slice(0, 12)) throw new Error("Unexpected website build")
 
       if (sum.slice(64) !== "  " + path.basename(file)) throw new Error("Unexpected checksum filename")
       await checkFile(file, sum.slice(0, 64))
