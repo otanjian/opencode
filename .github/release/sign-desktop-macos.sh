@@ -25,7 +25,14 @@ elif [ -n "${RDAI_TEST_IDENTITY:-}" ]; then
   [ "$preview" = true ] && [ -n "${RDAI_MAC_KEYCHAIN:-}" ] || die "Test signing requires a preview and an isolated keychain"
   identity=$RDAI_TEST_IDENTITY
 fi
+manual=false
+if dry_run && [ "$identity" = - ] && [ "${RDAI_MANUAL_UPDATES:-}" = 1 ]; then manual=true; fi
 sign() {
+  # Ad-hoc binaries have no Team ID for hardened runtime to match against Electron's frameworks.
+  if [ "$manual" = true ]; then
+    codesign --force "$timestamp" --entitlements "$2" --sign - "$1"
+    return
+  fi
   if dry_run && [ "$identity" != - ]; then
     codesign --force "$timestamp" --keychain "$RDAI_MAC_KEYCHAIN" --entitlements "$2" --sign "$identity" "$1"
     return
@@ -97,12 +104,14 @@ for dir in "$apps"/*; do
     xcrun stapler validate "$app"
     spctl --assess --type execute --verbose=2 "$app"
   fi
-  ditto -c -k ${zip_level[@]+"${zip_level[@]}"} --sequesterRsrc --keepParent "$app" "$out/opencode-desktop-mac-$arch.zip"
+  if [ "$manual" != true ]; then
+    ditto -c -k ${zip_level[@]+"${zip_level[@]}"} --sequesterRsrc --keepParent "$app" "$out/opencode-desktop-mac-$arch.zip"
+  fi
   staging="$scratch/dmg-$arch"
   mkdir -p "$staging"
   ditto "$app" "$staging/$name"
   ln -s /Applications "$staging/Applications"
   hdiutil create -volname "${name%.app}" -srcfolder "$staging" -fs HFS+ -format UDZO ${dmg_level[@]+"${dmg_level[@]}"} -ov "$out/opencode-desktop-mac-$arch.dmg"
-  if [ "$preview" = true ]; then continue; fi
+  if [ "$preview" = true ] || [ "$manual" = true ]; then continue; fi
   COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$out/opencode-desktop-mac-$arch.app.tar.gz" -C "$dir" "$name"
 done
