@@ -56,6 +56,7 @@ function gatePlatform(initial: RsmStatus, next?: (status: RsmStatus) => RsmStatu
     rsm: {
       agentAction: async () => ({ status: "runtime-missing" }),
       listWorkbench: async () => ({ status: "ready", agents: [], installed: [] }),
+      onCatalogChanged: () => () => undefined,
       agentCatalog: async () => ({
         status: "ready",
         skills: { status: "ready", items: [] },

@@ -2,11 +2,11 @@ import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
 import { Loader } from "@opencode/ui/loader"
 import { TextInput } from "@opencode/ui/text-input"
-import { createMemo, createResource, createSignal, For, Match, Show, Switch } from "solid-js"
+import { createMemo, createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { createRsmAccount, rsmFailureKey } from "@/runtime/rsm/account"
-import type { RsmAgentCatalog, RsmCatalogSkill, RsmCatalogTool } from "@/runtime/platform/rsm"
+import type { RsmAgentCatalog, RsmAgentRequest, RsmCatalogSkill, RsmCatalogTool } from "@/runtime/platform/rsm"
 import "./catalog.css"
 
 const failureKeys = {
@@ -17,49 +17,80 @@ const failureKeys = {
 } as const
 
 const states = {
+  syncing: "common.loading",
   synced: "agentsTools.library.synced",
   "catalog-only": "agentsTools.library.catalogOnly",
   disabled: "agentsTools.library.disabled",
   failed: "agentsTools.library.failed",
 } as const
 
-export function ResourceCatalog(props: { section: "skills" | "tools" }) {
+type Section = "skills" | "tools"
+
+type Scope = Pick<RsmAgentRequest, "origin" | "tenantId" | "userId">
+
+export type CatalogSource = ReturnType<typeof createCatalogSource>
+
+// Keep the verified snapshot alive while tab panels mount and unmount.
+export function createCatalogSource() {
   const platform = usePlatform()
-  const language = useLanguage()
   const account = createRsmAccount()
-  const [query, setQuery] = createSignal("")
 
-  const identity = createMemo(() => {
-    const status = account.status()
+  const scope = createMemo(
+    () => {
+      const status = account.status()
 
-    if (
-      !status?.account ||
-      status.phase !== "signed-in" ||
-      !status.tenantId ||
-      status.permission?.status !== "verified"
+      if (
+        !status?.account ||
+        status.phase !== "signed-in" ||
+        !status.tenantId ||
+        status.permission?.status !== "verified" ||
+        !platform.rsm
+      )
+        return
+
+      return { origin: status.origin, userId: status.account.userId, tenantId: status.tenantId }
+    },
+    undefined,
+    { equals: (a, b) => a?.origin === b?.origin && a?.userId === b?.userId && a?.tenantId === b?.tenantId },
+  )
+
+  const [catalog, { refetch }] = createResource<{ key: Scope; result?: RsmAgentCatalog }, Scope, Section>(
+    scope,
+    async (key, info) => {
+      const refresh = info.refetching === "skills" || info.refetching === "tools" ? info.refetching : undefined
+      const result = await platform.rsm?.agentCatalog(refresh).catch((): RsmAgentCatalog => ({ status: "failed" }))
+
+      return { key, result }
+    },
+  )
+
+  if (platform.rsm)
+    onCleanup(
+      platform.rsm.onCatalogChanged(() => {
+        if (scope()) void refetch()
+      }),
     )
-      return
-
-    return JSON.stringify([status.origin, status.account.userId, status.tenantId])
-  })
-
-  const [catalog, { refetch }] = createResource(identity, async (key) => {
-    const result = await platform.rsm?.agentCatalog().catch((): RsmAgentCatalog => ({ status: "failed" }))
-
-    return { key, result }
-  })
 
   const current = createMemo(() => {
     if (catalog.state !== "ready" && catalog.state !== "refreshing") return
     const value = catalog.latest
 
-    if (value?.key !== identity()) return
+    if (value?.key !== scope()) return
 
     return value?.result
   })
 
+  return { account, scope, current, loading: () => catalog.loading, refresh: (section: Section) => refetch(section) }
+}
+
+export function ResourceCatalog(props: { section: Section; source: CatalogSource }) {
+  const platform = usePlatform()
+  const language = useLanguage()
+  const account = props.source.account
+  const [query, setQuery] = createSignal("")
+
   const page = createMemo(() => {
-    const result = current()
+    const result = props.source.current()
 
     return result?.status === "ready" ? result[props.section] : undefined
   })
@@ -73,10 +104,12 @@ export function ResourceCatalog(props: { section: "skills" | "tools" }) {
       return permission.reason === "password-change"
         ? "settings.account.permissionsPassword"
         : "settings.account.permissionsUnavailable"
-    const result = current()
+    const result = props.source.current()
     const status = result?.status === "ready" ? page()?.status : result?.status
 
-    return failureKeys[status && status !== "ready" ? status : "failed"]
+    if (!status || status === "ready" || status === "loading" || status === "refreshing") return failureKeys.failed
+
+    return failureKeys[status]
   })
 
   const filtered = createMemo(() => {
@@ -88,7 +121,14 @@ export function ResourceCatalog(props: { section: "skills" | "tools" }) {
     )
   })
 
-  const retry = () => (identity() ? refetch() : account.revalidate())
+  const refreshing = createMemo(
+    () =>
+      props.source.loading() ||
+      page()?.status === "refreshing" ||
+      page()?.items.some((item) => "state" in item && item.state === "syncing"),
+  )
+
+  const retry = () => (props.source.scope() ? props.source.refresh(props.section) : account.revalidate())
 
   return (
     <div class="agent-catalog">
@@ -113,12 +153,15 @@ export function ResourceCatalog(props: { section: "skills" | "tools" }) {
         </Match>
         <Match
           when={
-            !account.status() || account.status()?.permission?.status === "loading" || (!current() && catalog.loading)
+            !account.status() ||
+            account.status()?.permission?.status === "loading" ||
+            (!props.source.current() && props.source.loading()) ||
+            page()?.status === "loading"
           }
         >
           <Loader aria-label={language.t("agentsTools.library.loading")} />
         </Match>
-        <Match when={page()?.status === "ready"}>
+        <Match when={page()?.status === "ready" || page()?.status === "refreshing"}>
           <div class="agent-catalog-toolbar">
             <TextInput
               type="search"
@@ -130,8 +173,8 @@ export function ResourceCatalog(props: { section: "skills" | "tools" }) {
               aria-label={language.t("agentsTools.library.search")}
               placeholder={language.t("agentsTools.library.search")}
             />
-            <Button size="small" disabled={catalog.loading} onClick={() => void refetch()}>
-              <Show when={catalog.loading}>
+            <Button size="small" disabled={refreshing()} onClick={() => void retry()}>
+              <Show when={refreshing()}>
                 <Loader />
               </Show>
               {language.t("agentsTools.library.refresh")}

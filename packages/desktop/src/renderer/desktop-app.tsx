@@ -130,6 +130,7 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
             key: r.key,
             displayName: r.name,
             account: r.key === "rsm-account",
+            sameMachine: true,
             managed: false,
             authenticate: () => false,
             status: { type: "ready", http: { url: r.url } },

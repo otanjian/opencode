@@ -960,26 +960,26 @@ const surfaces: Surface[] = [
         render: () => <ModelsPanel />,
       },
       {
-        name: "Extensions: Check for updates and How to add skills cut at the right",
+        name: "Extensions: Check for updates cut at the right",
         failure: "Clipped",
-        target: ".settings-extension-link",
-        keys: "Open Extensions › Skills (or Plugins), press Tab until the link (or Check for updates) is focused.",
-        sizing: "Any width. Both sit flush with the sub-tab panel's end edge.",
+        target: '[data-slot="tabs-v2-content"] button',
+        keys: "Open Extensions › Plugins, press Tab until Check for updates is focused.",
+        sizing: "Any width. The button sits flush with the sub-tab panel's end edge.",
         source:
           "ui tabs-current.css (tabs-v2 root overflow: clip), settings.css (.settings-subtabs panel overflow: auto), extensions.tsx",
         fix: "The tabs root clips with a 5px overflow-clip-margin, and the scrolling sub-tab panel pads its sides by 5px and takes it back with a negative margin, so a ring at either edge shows.",
         render: () => (
           <div style={{ width: "560px" }}>
-            <Tabs variant="pill" defaultValue="skills" class="settings-subtabs">
+            <Tabs variant="pill" defaultValue="plugins" class="settings-subtabs">
               <Tabs.List>
-                <Tabs.Trigger value="skills">Skills</Tabs.Trigger>
+                <Tabs.Trigger value="plugins">Plugins</Tabs.Trigger>
               </Tabs.List>
-              <Tabs.Content value="skills">
+              <Tabs.Content value="plugins">
                 <div class="flex items-center justify-between">
                   <span class="text-13-medium">Available to all projects</span>
-                  <a class="settings-extension-link text-13-regular underline" href="#review-focus-visibility">
-                    How to add skills
-                  </a>
+                  <Button size="small" variant="ghost-muted" class="shrink-0 whitespace-nowrap">
+                    Check for updates
+                  </Button>
                 </div>
               </Tabs.Content>
             </Tabs>

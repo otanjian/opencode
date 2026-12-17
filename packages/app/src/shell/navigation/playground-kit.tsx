@@ -1,4 +1,5 @@
 import type { SessionInfo } from "@opencode/client/promise"
+import { Logo } from "@opencode/ui/logo"
 import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
 import { createSignal, Show, type JSX } from "solid-js"
 import {
@@ -547,8 +548,8 @@ export const SIDEBAR_KNOBS: Knob[] = [
     label: "Header padding top",
     scale: "space",
     ships: "2.5",
-    source: "titlebar.tsx `sidebar-header` `pt-2.5` (web; macOS windows use `h-12 items-center`)",
-    selectors: ['[data-slot="sidebar-header"][data-has-action]'],
+    source: "titlebar.tsx `sidebar-header` `pt-2.5`",
+    selectors: ['[data-slot="sidebar-header"]'],
     declare: (v) => ({ "padding-block-start": v }),
   },
   {
@@ -558,7 +559,7 @@ export const SIDEBAR_KNOBS: Knob[] = [
     scale: "space",
     ships: "3px",
     source: "titlebar.tsx `sidebar-header` `pb-[3px]`",
-    selectors: ['[data-slot="sidebar-header"][data-has-action]'],
+    selectors: ['[data-slot="sidebar-header"]'],
     declare: (v) => ({ "padding-block-end": v }),
   },
 ]
@@ -867,8 +868,7 @@ export function SidebarFrame(props: {
               <div
                 data-slot="sidebar-header"
                 data-has-action={mac() ? undefined : ""}
-                class="flex w-full shrink-0 gap-2"
-                classList={{ "items-start pt-2.5 pb-[3px]": !mac(), "mb-0.5 h-12 items-center": mac() }}
+                class="flex w-full shrink-0 items-start gap-2 pt-2.5 pb-[3px]"
                 style={{ "min-height": mac() ? `${macTrafficLightsTopClearance}px` : undefined }}
               >
                 <Show when={mac()}>
@@ -883,6 +883,9 @@ export function SidebarFrame(props: {
                 </Show>
                 <SidebarToggle handoff="out" />
               </div>
+              <Show when={mac()}>
+                <Logo class="aspect-[1100/460] w-30 max-w-full shrink-0" />
+              </Show>
               {props.children}
             </div>
           </div>

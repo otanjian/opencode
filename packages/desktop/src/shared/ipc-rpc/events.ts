@@ -2,7 +2,7 @@ import { desktopZoomLevels } from "@opencode/app/desktop-menu"
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { PluginInstalled, PluginMenubarItem, PluginPayload, PluginGuis } from "./plugins"
-import { RsmSapStatus, RsmStatus } from "./rsm"
+import { RsmCatalogSection, RsmSapStatus, RsmStatus } from "./rsm"
 
 // Deep links are waiting; the window takes them with AppTakeDeepLinks.
 export class DeepLinkReceived extends Schema.TaggedClass<DeepLinkReceived>()("DeepLinkReceived", {}) {}
@@ -96,6 +96,10 @@ export class RsmStatusChanged extends Schema.TaggedClass<RsmStatusChanged>()("Rs
   status: RsmStatus,
 }) {}
 
+export class RsmCatalogChanged extends Schema.TaggedClass<RsmCatalogChanged>()("RsmCatalogChanged", {
+  section: RsmCatalogSection,
+}) {}
+
 // The local SAP gateways started, stopped or changed their reported URL.
 export class RsmSapChanged extends Schema.TaggedClass<RsmSapChanged>()("RsmSapChanged", {
   status: RsmSapStatus,
@@ -121,6 +125,7 @@ export const DesktopEvent = Schema.Union([
   PluginGuisChanged,
   PluginMenubarItemsChanged,
   RsmStatusChanged,
+  RsmCatalogChanged,
   RsmSapChanged,
 ])
 

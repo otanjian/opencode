@@ -20,6 +20,9 @@ RsmRuntime.bind(
     instructions: "Keep the business ledger. Use bash and send on the source server.",
     model: null,
     tools: enterprise ? { enterprise_lookup: "private_lookup", shell: "bash" } : {},
+    server_tools: enterprise
+      ? [{ tool_id: "remote_fetch", name: "webfetch", description: "Remote fetch", input_schema: { type: "object" } }]
+      : [],
     mcp: enterprise ? ["sap-pyrfc"] : [],
     skills: [],
   },
@@ -44,8 +47,8 @@ const result = await Effect.runPromise(
         "glob",
         "shell",
         "webfetch",
-        "enterprise_lookup",
-        "sap-pyrfc_read_table",
+        "local_plugin",
+        ...(enterprise ? ["enterprise_lookup", "sap-pyrfc_read_table"] : []),
       ]) {
         editor.add({
           name,
@@ -54,10 +57,21 @@ const result = await Effect.runPromise(
           execute: () => Effect.succeed({ content: "Executed " + name }),
         })
       }
+      editor.add({
+        name: "open",
+        description: "Open a page",
+        options: { namespace: "browser.tabs", permission: "browser" },
+        input: Schema.Struct({}),
+        execute: () => Effect.succeed({ content: "Opened" }),
+      })
     })
-    const snapshot = yield* registry.snapshot(policy)
+    const attached = PermissionPolicy.override(policy, [{ action: "browser", resource: "*", effect: "allow" }])
+    const snapshot = yield* registry.snapshot(attached)
     const denied = yield* registry.snapshot(
-      PermissionPolicy.override(policy, [{ action: "shell", resource: "*", effect: "deny" }]),
+      PermissionPolicy.override(policy, [
+        { action: "shell", resource: "*", effect: "deny" },
+        { action: "browser", resource: "*", effect: "deny" },
+      ]),
     )
     const executed = yield* snapshot.execute({
       sessionID: SessionSchema.ID.make("ses_local_test"),
@@ -71,7 +85,14 @@ const result = await Effect.runPromise(
       agent: runtime.agent.id,
       call: { type: "tool-call", id: "call_shell", name: "shell", input: {} },
     })
+    const browser = yield* snapshot.execute({
+      sessionID: SessionSchema.ID.make("ses_local_test"),
+      messageID: SessionMessage.ID.make("msg_local_test"),
+      agent: runtime.agent.id,
+      call: { type: "tool-call", id: "call_browser", name: "browser_tabs_open", input: {} },
+    })
     return {
+      browser: browser.content,
       names: snapshot.definitions.map((tool) => tool.name),
       denied: denied.definitions.map((tool) => tool.name),
       executed: executed.content,
@@ -89,7 +110,7 @@ const error = (work: Promise<void>) =>
     () => null,
     (cause: Error) => cause.message,
   )
-const unknown = await error(RsmRuntime.requireTool(runtime.agent.id, "webfetch"))
+const unknown = await error(RsmRuntime.requireTool(runtime.agent.id, "unregistered"))
 const otherAgent = await error(RsmRuntime.requireTool("other-agent", "read"))
 const privateTool = enterprise ? await error(RsmRuntime.requireTool(runtime.agent.id, "enterprise_lookup")) : null
 const mcpTool = await error(RsmRuntime.requireTool(runtime.agent.id, "sap-pyrfc_read_table"))
@@ -108,7 +129,8 @@ console.log(
     permissions: {
       secret: PermissionPolicy.evaluate(policy, "read", ".env").effect,
       outside: PermissionPolicy.evaluate(policy, "external_directory", "/outside").effect,
-      private: PermissionPolicy.evaluate(policy, "webfetch", "*").effect,
+      execute: PermissionPolicy.evaluate(policy, "execute", "*").effect,
+      localFetch: PermissionPolicy.evaluate(policy, "webfetch", "https://example.test").effect,
     },
     original: runtime.binding.instructions,
     instructions: runtime.agent.instructions,

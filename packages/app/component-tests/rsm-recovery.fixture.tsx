@@ -6,7 +6,7 @@ import type { RsmPermission, RsmSapStatus, RsmStatus } from "@/runtime/platform/
 import { LanguageProvider, UiI18nBridge } from "@/runtime/i18n/language"
 import { createRsmAccount } from "@/runtime/rsm/account"
 import { SettingsSap } from "@/settings/account/sap"
-import { ResourceCatalog } from "@/agents-tools/catalog-source"
+import { createCatalogSource, ResourceCatalog } from "@/agents-tools/catalog-source"
 
 export function mountRecovery(scenario: "sap" | "failed" | "unavailable" | "loading") {
   const host = document.createElement("div")
@@ -72,6 +72,7 @@ export function mountRecovery(scenario: "sap" | "failed" | "unavailable" | "load
     rsm: {
       agentAction: async () => ({ status: "runtime-missing" }),
       listWorkbench: async () => ({ status: "ready", agents: [], installed: [] }),
+      onCatalogChanged: () => () => {},
       agentCatalog: async () => ({
         status: "ready",
         skills: { status: "ready", items: [] },
@@ -121,7 +122,9 @@ export function mountRecovery(scenario: "sap" | "failed" | "unavailable" | "load
       )
     }
 
-    return <ResourceCatalog section="skills" />
+    const source = createCatalogSource()
+
+    return <ResourceCatalog section="skills" source={source} />
   }
 
   return render(

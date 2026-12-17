@@ -34,7 +34,7 @@ export const rsmHandlers = RsmRpcs.toLayer(
       RsmGetStatus: () => Effect.sync(() => rsm.status()),
       RsmAgentAction: (request) => Effect.promise(() => rsm.agentAction(request)),
       RsmListWorkbench: () => Effect.promise(() => rsm.listWorkbench()),
-      RsmGetAgentCatalog: () => Effect.promise(() => rsm.agentCatalog()),
+      RsmGetAgentCatalog: ({ refresh }) => Effect.sync(() => rsm.catalogSnapshot(refresh)),
       RsmGetAgentAvatar: ({ id }) => Effect.promise(() => rsm.agentAvatar(id)),
       RsmSetServer: ({ origin }) => run(() => rsm.setServer(origin)),
       RsmLogin: () => run(() => rsm.login()),

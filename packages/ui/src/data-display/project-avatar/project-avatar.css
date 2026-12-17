@@ -122,6 +122,11 @@
   box-shadow: none;
 }
 
+[data-slot="project-avatar-mark"] {
+  width: 84%;
+  height: 84%;
+}
+
 [data-slot="project-avatar-surface"] [data-slot="project-avatar-media"] {
   position: relative;
   display: block;

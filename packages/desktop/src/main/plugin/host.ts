@@ -1,5 +1,4 @@
 import { app, BrowserWindow } from "electron"
-import { sameLoopbackServer } from "@opencode/app/loopback"
 import { builtins } from "@opencode/gui-plugins/main"
 import {
   pluginIdAvailable,
@@ -300,7 +299,7 @@ export function createHost(input: {
       return entry.after === undefined ? item : { ...item, after: entry.after }
     })
 
-  const server = (id: string): ServerEndpoint | undefined => {
+  const server = (id: string, plugin: string | undefined): ServerEndpoint | undefined => {
     const sidecar = SidecarCredentials.get()
 
     // The app's own server is known here first-hand; the renderer never holds its credential.
@@ -321,20 +320,7 @@ export function createHost(input: {
       })
       .find((item) => item.id === id)
 
-    if (!endpoint) return undefined
-
-    const authorization = endpoint.password
-      ? `Basic ${Buffer.from(`opencode:${endpoint.password}`).toString("base64")}`
-      : SidecarCredentials.authorization(sidecar, endpoint.url)
-
-    return {
-      id,
-      url: endpoint.url,
-      headers: authorization ? { authorization } : {},
-      // The window's rule for a local server, so the pane offers extensions exactly where pages share the profile.
-      sameMachine: sameLoopbackServer(endpoint.url, sidecar?.url),
-      password: endpoint.password,
-    }
+    return endpoint && SidecarCredentials.pluginEndpoint(plugin, endpoint)
   }
 
   const about = {
@@ -344,8 +330,6 @@ export function createHost(input: {
     platform: "desktop",
     packaged: app.isPackaged,
   } satisfies App
-
-  const serverEndpoints = { get: server } satisfies ServerEndpoints
 
   const desktopLog = {
     write: (level, message, data) => input.write(level, message, data ?? {}),
@@ -815,6 +799,7 @@ export function createHost(input: {
     }
 
     const builtin = definitions.some((definition) => definition.id === id)
+    const serverEndpoints: ServerEndpoints = { get: (key) => server(key, builtin ? id : undefined) }
     const storage = () => (created.storage ??= createStorage(input.state, getStore, id, builtin))
 
     // Every plugin's context has the members only built-ins use, which `builtinMainContext` reads.

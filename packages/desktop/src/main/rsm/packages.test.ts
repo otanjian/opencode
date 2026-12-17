@@ -268,10 +268,11 @@ test("the managed runtime document carries the model metadata and never the key"
   })
 })
 
-test("an agent bound to local MCP servers receives them in its runtime document", async () => {
+test("agent startup adds MCP defaults without replacing local extensions or disabled servers", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "rdai-local-mcp-"))
   const reachedLauncher = new Error("Reached the local session launcher")
   const server = { type: "remote", url: "http://127.0.0.1:8200/mcp", codemode: false }
+  let url = server.url
 
   const runtime = createDesktopRuntime({
     root,
@@ -279,11 +280,12 @@ test("an agent bound to local MCP servers receives them in its runtime document"
     command: () => Promise.reject(reachedLauncher),
     credential: () => {},
     changed: () => {},
-    mcp: (manifest) => (manifest.agent_id === "sap-assistant" ? { "sap-pyrfc": server } : undefined),
+    mcp: (manifest) =>
+      manifest.agent_id === "sap-assistant" ? { "sap-pyrfc": { type: "remote", url, codemode: false } } : undefined,
   })
 
   try {
-    await expect(
+    const launch = () =>
       runtime.activate(
         { action: "launch", origin: "https://example.test", userId: "member", tenantId: "team", id: "example" },
         {
@@ -307,14 +309,53 @@ test("an agent bound to local MCP servers receives them in its runtime document"
           throw new Error("unexpected skill download")
         },
         async () => ({ ok: false, message: "no tools" }),
-      ),
-    ).rejects.toBe(reachedLauncher)
+      )
+
+    await expect(launch()).rejects.toBe(reachedLauncher)
 
     const [document] = await Array.fromAsync(new Bun.Glob("**/config/opencode.json").scan({ cwd: root }))
 
-    expect(await Bun.file(path.join(root, document)).json()).toMatchObject({
+    const file = path.join(root, document)
+    expect(await Bun.file(file).json()).toMatchObject({
       mcp: { servers: { "sap-pyrfc": server } },
     })
+
+    const local = {
+      plugins: ["local-preview"],
+      tools: { shell: false },
+      skills: { paths: ["./local-skills"] },
+      mcp: { servers: { playwright: { type: "local", command: ["local-browser"] } } },
+    }
+
+    await writeFile(file, JSON.stringify(local))
+    await expect(launch()).rejects.toBe(reachedLauncher)
+    expect(await Bun.file(file).json()).toMatchObject({
+      ...local,
+      mcp: { servers: { ...local.mcp.servers, "sap-pyrfc": server } },
+    })
+
+    url = "http://127.0.0.1:8201/mcp"
+    await expect(launch()).rejects.toBe(reachedLauncher)
+    expect(await Bun.file(file).json()).toMatchObject({
+      ...local,
+      mcp: { servers: { ...local.mcp.servers, "sap-pyrfc": { ...server, url } } },
+    })
+
+    const disabled = { ...local, mcp: { servers: { ...local.mcp.servers, "sap-pyrfc": { enabled: false } } } }
+
+    await writeFile(file, JSON.stringify(disabled))
+    await expect(launch()).rejects.toBe(reachedLauncher)
+    expect(await Bun.file(file).json()).toMatchObject(disabled)
+
+    const legacy = { ...local, mcp: { "sap-pyrfc": { enabled: false } } }
+
+    await writeFile(file, JSON.stringify(legacy))
+    await expect(launch()).rejects.toBe(reachedLauncher)
+    expect((await Bun.file(file).json()).mcp).toEqual(legacy.mcp)
+
+    await writeFile(file, '{"plugins":[')
+    await expect(launch()).rejects.toBe(reachedLauncher)
+    expect(await Bun.file(file).text()).toBe('{"plugins":[')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

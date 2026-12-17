@@ -16,7 +16,7 @@ import type {
   RsmWorkbench,
   RsmWorkbenchAgent,
 } from "@/runtime/platform/rsm"
-import { createRsmAccount } from "@/runtime/rsm/account"
+import type { CatalogSource } from "./catalog-source"
 import "./catalog.css"
 
 import { agentActionError, cardView, transition, type CardState } from "./machine"
@@ -25,27 +25,15 @@ type Scope = Pick<RsmAgentRequest, "origin" | "tenantId" | "userId">
 
 export type OpenAgentDraft = (binding: Scope & { id: string; localId: string }, server: string) => Promise<boolean>
 
-export function AgentCatalog(props: { openDraft: OpenAgentDraft }) {
+export function AgentCatalog(props: { openDraft: OpenAgentDraft; source: CatalogSource }) {
   const language = useLanguage()
   const platform = usePlatform()
-  const account = createRsmAccount()
-
-  const scope = createMemo(
-    () => {
-      const status = account.status()
-
-      if (!status?.account || !status.tenantId || status.permission?.status !== "verified" || !platform.rsm) return
-
-      return { origin: status.origin, userId: status.account.userId, tenantId: status.tenantId }
-    },
-    undefined,
-    { equals: (a, b) => a?.origin === b?.origin && a?.userId === b?.userId && a?.tenantId === b?.tenantId },
-  )
+  const account = props.source.account
 
   return (
     <div class="agent-catalog">
       <Show
-        when={scope()}
+        when={props.source.scope()}
         keyed
         fallback={
           <Show

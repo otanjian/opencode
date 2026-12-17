@@ -1,15 +1,14 @@
 import { Tabs } from "@opencode/ui/tabs"
-import { For, Show } from "solid-js"
+import { For } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { CollapsedSidebarToggleSpace } from "@/shell/sidebar-toggle"
 import { usePlatform } from "@/runtime/platform/platform"
 import { installedAgentDraft } from "./draft"
 import { useTabs } from "@/shell/tabs/tabs"
 import { AgentCatalog, type OpenAgentDraft } from "./catalog"
-import { SkillCatalog } from "./skills"
-import { ToolCatalog } from "./tools"
+import { createCatalogSource, ResourceCatalog } from "./catalog-source"
 
-const sections = ["agents", "skills", "tools"] as const
+const resources = ["skills", "tools"] as const
 
 export function AgentsToolsScreen() {
   const language = useLanguage()
@@ -34,27 +33,34 @@ export function AgentsToolsScreen() {
         </h1>
       </header>
       <Tabs variant="line" defaultValue="agents" class="min-h-0 flex-1">
-        <Tabs.List aria-label={language.t("sidebar.agentsAndTools")} class="px-3">
-          <For each={sections}>
-            {(tab) => <Tabs.Trigger value={tab}>{language.t(`agentsTools.tabs.${tab}`)}</Tabs.Trigger>}
-          </For>
-        </Tabs.List>
-        <For each={sections}>
-          {(tab) => (
-            <Tabs.Content value={tab} aria-label={language.t(`agentsTools.tabs.${tab}`)}>
-              <Show when={tab === "agents"}>
-                <AgentCatalog openDraft={openDraft} />
-              </Show>
-              <Show when={tab === "skills"}>
-                <SkillCatalog />
-              </Show>
-              <Show when={tab === "tools"}>
-                <ToolCatalog />
-              </Show>
-            </Tabs.Content>
-          )}
-        </For>
+        <CatalogTabs openDraft={openDraft} />
       </Tabs>
     </section>
+  )
+}
+
+export function CatalogTabs(props: { openDraft: OpenAgentDraft }) {
+  const language = useLanguage()
+  const source = createCatalogSource()
+
+  return (
+    <>
+      <Tabs.List aria-label={language.t("sidebar.agentsAndTools")} class="px-3">
+        <Tabs.Trigger value="agents">{language.t("agentsTools.tabs.agents")}</Tabs.Trigger>
+        <For each={resources}>
+          {(tab) => <Tabs.Trigger value={tab}>{language.t(`agentsTools.tabs.${tab}`)}</Tabs.Trigger>}
+        </For>
+      </Tabs.List>
+      <Tabs.Content value="agents" aria-label={language.t("agentsTools.tabs.agents")}>
+        <AgentCatalog openDraft={props.openDraft} source={source} />
+      </Tabs.Content>
+      <For each={resources}>
+        {(tab) => (
+          <Tabs.Content value={tab} aria-label={language.t(`agentsTools.tabs.${tab}`)}>
+            <ResourceCatalog section={tab} source={source} />
+          </Tabs.Content>
+        )}
+      </For>
+    </>
   )
 }

@@ -91,7 +91,7 @@ export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool
   Effect.gen(function* () {
     if (RsmRuntime.current())
       yield* Effect.tryPromise({
-        try: () => RsmRuntime.requireTool(context.agent, effectiveName(tool), input),
+        try: () => RsmRuntime.requireTool(context.agent, effectiveName(tool), tool.execute),
         catch: settleError,
       })
     const decoded = yield* decode(tool, input, context.codemode === true)

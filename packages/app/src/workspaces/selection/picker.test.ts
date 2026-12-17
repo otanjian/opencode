@@ -17,6 +17,15 @@ const remote = {
 } as const
 
 describe("directoryPickerKind", () => {
+  test("uses the native desktop picker for both account and agent workspaces", () => {
+    const account = { ...remote, plugin: "rsm", key: "rsm-account", account: true, managed: false }
+    const agent = { ...account, key: "rsm:example", account: false }
+
+    expect(directoryPickerKind("desktop", account, local.http.url)).toBe("native")
+    expect(directoryPickerKind("desktop", agent, local.http.url)).toBe("native")
+    expect(directoryPickerKind("web", account, local.http.url)).toBe("server")
+  })
+
   test("uses the native picker only for local desktop projects", () => {
     expect(directoryPickerKind("desktop", local, local.http.url)).toBe("native")
     expect(

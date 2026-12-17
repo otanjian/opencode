@@ -16,7 +16,8 @@ export const info = Skill.Info.make({
   content: [
     "# In-app browser",
     "",
-    "The browser tools drive a Chromium browser inside the user's OpenCode desktop app. Its tabs show beside the conversation, so the user sees what you do and can use the same tabs. Call the tools from code mode as `tools.browser.*`; `search({ namespace: \"browser\" })` lists their exact signatures.",
+    "The browser tools drive a Chromium browser inside the user's OpenCode desktop app. Its tabs show beside the conversation, so the user sees what you do and can use the same tabs.",
+    'If the request lists browser tools directly, call them by their listed names. For example, call `browser_tabs_open` with a `url` and pass the returned tab ID to `browser_snapshot`. In code mode use `tools.browser.*` as shown below. Call `search({ namespace: "browser" })` in code mode for exact signatures.',
     "",
     "## Basics",
     "",

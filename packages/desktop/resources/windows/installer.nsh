@@ -1,7 +1,10 @@
-; electron-builder names a one-click per-user install directory after the package name, which every
-; channel shares, so OpenCode, OpenCode Beta and OpenCode Dev all installed into one "@opencodedesktop"
-; directory and each channel's installer and uninstaller replaced or deleted the others' files.
-; Each channel now installs into a directory named after its app ID, like its data directory.
+; Keep the initial per-user scope and directory. The updater reads InstallLocation from HKCU.
+!macro customInstallMode
+  Abort
+!macroend
+
+; Only the old "@opencodedesktop" directory was shared by channels. The wizard uses the channel's
+; product name as APP_FILENAME, so a directory with that name must survive reinstalls and updates.
 ; Only the installer moves, and NSIS rejects a variable that the uninstaller build never sets.
 !ifndef BUILD_UNINSTALLER
   Var /GLOBAL sharedInstallDir
@@ -10,8 +13,7 @@
 !macro customInit
   StrCpy $sharedInstallDir ""
   ${StdUtils.GetParentPath} $R0 $INSTDIR
-  ${If} $INSTDIR == "$R0\${APP_FILENAME}"
-  ${OrIf} $INSTDIR == "$R0\@opencodedesktop"
+  ${If} $INSTDIR == "$R0\@opencodedesktop"
     ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
       StrCpy $sharedInstallDir $INSTDIR
       ; The old uninstaller would delete every channel's files from the shared directory, so the
@@ -209,8 +211,7 @@
         IntOp $R3 ${STAGED_PACKAGE_SIZE} / 512
         ; Stage beside the directory the install will use, which customInit moves out of the shared one.
         ${StdUtils.GetParentPath} $R5 $R1
-        ${If} $R1 == "$R5\${APP_FILENAME}"
-        ${OrIf} $R1 == "$R5\@opencodedesktop"
+        ${If} $R1 == "$R5\@opencodedesktop"
           !insertmacro removeStagedUpdates $R1
           StrCpy $R1 "$R5\${APP_ID}"
         ${EndIf}

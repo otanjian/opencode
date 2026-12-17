@@ -24,6 +24,8 @@ export const layer = Layer.effect(
     const call = bound.call
     yield* tools.transform((editor) => {
       for (const tool of bound.binding.server_tools ?? []) {
+        if (editor.get(tool.name)) continue
+        const resource = RsmRuntime.serverResource(tool.name)
         editor.add({
           name: tool.name,
           description: tool.description,
@@ -37,8 +39,8 @@ export const layer = Layer.effect(
                 return yield* new ToolFailure({ message: "Expected server tool arguments to be an object." })
               yield* permission.assert({
                 action: tool.name,
-                resources: ["*"],
-                save: ["*"],
+                resources: [resource],
+                save: [resource],
                 metadata: { input },
                 ...Permission.invocation(context),
               })
@@ -74,6 +76,8 @@ export const layer = Layer.effect(
               ),
             ),
         })
+        const proxy = editor.get(tool.name)
+        if (proxy) bound.proxies.set(proxy.execute, tool)
       }
     })
     return {}

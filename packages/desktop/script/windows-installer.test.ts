@@ -57,7 +57,7 @@ LangString appClosing \${LANG_ENGLISH} "closing"
 LangString appCannotBeClosed \${LANG_ENGLISH} "cannot close"
 !define APP_EXECUTABLE_FILENAME "OpenCode.exe"
 !define APP_ID "ai.opencode.desktop"
-!define APP_FILENAME "@opencodedesktop"
+!define APP_FILENAME "OpenCode"
 !define UNINSTALL_FILENAME "Uninstall OpenCode.exe"
 !define UNINSTALL_REGISTRY_KEY "${uninstallKey}"
 !define SHORTCUT_NAME "OpenCode Installer Test"
@@ -256,12 +256,12 @@ const staged = `update-${payloadHash.slice(0, 16)}`
 
 const stageCases = [
   {
-    name: "unpacks a payload that is not staged yet",
-    install: "app",
+    name: "unpacks a payload beside the directory selected in the wizard",
+    install: "OpenCode",
     full: false,
     staged: {},
     code: 0,
-    expected: { [`app.${staged}`]: "new" },
+    expected: { [`OpenCode.${staged}`]: "new" },
   },
   {
     name: "keeps the payload an earlier start staged",
@@ -378,11 +378,10 @@ windows(
   120_000,
 )
 
-// Every channel used to install into one directory named after the package. Each channel now installs into
-// a directory named after its app ID and leaves the shared one without touching the other channels' files.
+// Only legacy shared installations move to the app ID directory.
 const directoryCases = [
   {
-    name: "a first install uses the app ID",
+    name: "the legacy shared path defaults to the app ID",
     from: "@opencodedesktop",
     shared: [],
     expected: "ai.opencode.desktop",
@@ -412,17 +411,17 @@ const directoryCases = [
     uninstallKept: false,
   },
   {
-    name: "an install elsewhere stays where it is",
-    from: "custom",
+    name: "a folder named after the product stays where the user chose it",
+    from: "OpenCode",
     shared: ["OpenCode.exe", "Uninstall OpenCode.exe"],
-    expected: "custom",
+    expected: "OpenCode",
     left: ["OpenCode.exe", "Uninstall OpenCode.exe"],
     uninstallKept: true,
   },
 ]
 
 windows(
-  "installs each channel into a directory named after its app ID",
+  "preserves the selected installation directory and migrates only shared installations",
   async () => {
     const installer = await harness()
     const registry = (args: string[]) => installer.run(["reg.exe", ...args, "/f"])
@@ -519,7 +518,7 @@ windows(
 // deterministically verify the monotonic progress controller, control re-IDing, 64-bit extraction math,
 // and localized status updates against SpiderBanner without timing-sensitive window polling.
 windows(
-  "one-click installer progress controller stays strictly monotonic with localized status text",
+  "assisted installer compiles and the progress controller stays monotonic with localized status text",
   async () => {
     const installer = await harness()
     const { NsisScriptGenerator } = await import("app-builder-lib/out/targets/nsis/nsisScriptGenerator")
@@ -530,7 +529,15 @@ windows(
 
     const langEn = "$" + "{LANG_ENGLISH}"
     const flags = new NsisScriptGenerator()
-    flags.flags(["updated", "force-run", "delete-app-data", "no-desktop-shortcut"])
+    flags.flags([
+      "updated",
+      "force-run",
+      "keep-shortcuts",
+      "no-desktop-shortcut",
+      "delete-app-data",
+      "allusers",
+      "currentuser",
+    ])
 
     const compileStdin = async (script: string) => {
       const proc = Bun.spawn([installer.compiler.path, "-"], {
@@ -553,7 +560,7 @@ windows(
     }
 
     try {
-      // 1. Real patched ONE_CLICK installer + messages.yml compile cleanly with zero warnings.
+      // 1. Compile the directory wizard with the patched installer and its messages.
       const dummyPayload = path.join(installer.dir, "app.7z")
       const uninstExe = path.join(installer.dir, "uninst.exe")
       const instExe = path.join(installer.dir, "inst.exe")
@@ -567,24 +574,29 @@ windows(
       const langConfig = new LangConfigurator({ multiLanguageInstaller: false })
       const langGen = new NsisScriptGenerator()
       createAddLangsMacro(langGen, langConfig)
-      await addCustomMessageFileInclude(
-        "messages.yml",
-        { getTempFile: async (name: string) => path.join(installer.dir, name) },
-        langGen,
-        langConfig,
-      )
+
+      for (const file of ["messages.yml", "assistedMessages.yml"]) {
+        await addCustomMessageFileInclude(
+          file,
+          { getTempFile: async () => path.join(installer.dir, `${file}.nsh`) },
+          langGen,
+          langConfig,
+        )
+      }
 
       const compileOut = await compileStdin(
         [
           "Unicode true",
           `OutFile "${instExe}"`,
           `InstallDir "${path.join(installer.dir, "app")}"`,
-          "!define ONE_CLICK",
+          "!define MULTIUSER_INSTALLMODE_ALLOW_ELEVATION",
+          "!define INSTALL_MODE_PER_ALL_USERS_REQUIRED",
+          "!define allowToChangeInstallationDirectory",
           '!define PRODUCT_NAME "OpenCode"',
           '!define PRODUCT_FILENAME "OpenCode"',
           '!define VERSION "2.0.0"',
           '!define APP_ID "ai.opencode.desktop.progress-test"',
-          '!define APP_FILENAME "opencode-progress-test"',
+          '!define APP_FILENAME "OpenCode"',
           '!define SHORTCUT_NAME "OpenCode Progress Test"',
           `!define INSTALL_REGISTRY_KEY "${uninstallKey}"`,
           `!define UNINSTALL_REGISTRY_KEY "${uninstallKey}"`,

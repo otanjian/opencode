@@ -52,7 +52,7 @@
 }
 
 .sidebar-account-menu[data-component="menu-v2-content"] {
-  width: max(220px, var(--kb-popper-anchor-width));
+  min-width: min(max(220px, var(--kb-popper-anchor-width)), 100vw - 24px);
   max-width: calc(100vw - 24px);
   padding: 6px;
   border: 1px solid var(--v2-border-border-muted);

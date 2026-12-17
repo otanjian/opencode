@@ -8,7 +8,7 @@ import { createDesktopRuntime } from "./runtime"
 import { createChatSync } from "./sync"
 import { createSyncSources } from "./sync-sources"
 import { Context, Effect, Layer } from "effect"
-import { RsmSapChanged, RsmStatusChanged } from "../../shared/ipc-rpc/events"
+import { RsmCatalogChanged, RsmSapChanged, RsmStatusChanged } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
 import { getLastFocusedWindow, getRendererWindows, getWindowID } from "../windows"
 import { focusWindow } from "../windows/focus"
@@ -88,6 +88,9 @@ export const layer = Layer.effect(
         return authorizationReturnUrl(CHANNEL, (window && getWindowID(window)) ?? "rsm", handler)
       },
       onChange: broadcast,
+      onCatalogChange: (section) => {
+        for (const win of getRendererWindows()) emitIpcEvent(win.webContents, new RsmCatalogChanged({ section }))
+      },
       modelSync: true,
       modelConfig: runtime.setModelConfig,
       account: runtime.account,

@@ -10,6 +10,7 @@ import {
   Show,
   useContext,
 } from "solid-js"
+import rdaiMark from "../../assets/brand/rongda-ai-mark.svg"
 import { motionTuning } from "../../motion-tuning"
 import { attachGeneratedAvatar } from "./animation"
 import { generateProjectIcon, GENERATED_PROJECT_ICON_STYLE, type GeneratedProjectIcon } from "./generated"
@@ -80,7 +81,7 @@ export function getProjectAvatarSource(id?: string, icon?: { color?: string; url
 
   if (icon?.color) return undefined
 
-  if (id && OPENCODE_PROJECT_IDS.has(id)) return "https://opencode.ai/favicon.svg"
+  if (id && OPENCODE_PROJECT_IDS.has(id)) return rdaiMark
 
   return icon?.url
 }
@@ -187,16 +188,13 @@ export function ProjectAvatar(props: ProjectAvatarProps) {
         <Show
           when={split.src}
           fallback={
-            <Show
-              when={generated()}
-              fallback={<span data-slot="project-avatar-initial">{first(split.fallback)}</span>}
-            >
+            <Show when={generated()} fallback={<span data-slot="project-avatar-initial">{first(split.fallback)}</span>}>
               {(key) => <GeneratedAvatar seed={key()} />}
             </Show>
           }
         >
           {(value) => (
-            <span data-slot="project-avatar-media">
+            <span data-slot={value() === rdaiMark ? "project-avatar-mark" : "project-avatar-media"}>
               <img src={value()} draggable={false} data-slot="project-avatar-image" />
             </span>
           )}

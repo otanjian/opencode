@@ -69,6 +69,12 @@ test.each([
   },
   { name: "local name collision", tools: [{ ...definition, name: "bash" }], flags: undefined, status: "incompatible" },
   {
+    name: "an optional server tool cannot replace a local adapter or prevent startup",
+    tools: [{ ...definition, name: "shell", required: false }],
+    flags: undefined,
+    status: "ready",
+  },
+  {
     name: "duplicate server name",
     tools: [definition, { ...definition, tool_id: "another-binding" }],
     flags: undefined,
