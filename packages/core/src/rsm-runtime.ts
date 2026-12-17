@@ -4,13 +4,14 @@ import {
   RsmLocalTools,
   type RsmBinding,
   type RsmIntent,
+  type RsmServerTool,
   type RsmToolCall,
   type RsmToolReply,
 } from "@opencode/schema/rsm-runtime"
 import { Agent } from "@opencode/schema/agent"
 import { RsmModel } from "@opencode/schema/rsm-model"
-import { Schema } from "effect"
 import { Model } from "@opencode/schema/model"
+import type { Tool } from "@opencode/schema/tool"
 
 // A dedicated service is bound once, before it listens or resumes durable work.
 type Bound = {
@@ -18,6 +19,7 @@ type Bound = {
   agent: Agent.Info
   authorize: (intent: RsmIntent) => Promise<boolean>
   call?: (call: RsmToolCall) => Promise<RsmToolReply>
+  proxies: WeakMap<Tool.Execute, RsmServerTool>
 }
 let runtime: Bound | undefined
 
@@ -35,21 +37,19 @@ let managed: RsmModel.Managed | undefined
 const mcpPrefix = (server: string) => server.replace(/[^a-zA-Z0-9_-]/g, "_") + "_"
 const boundMcp = (name: string) => (runtime?.binding.mcp ?? []).some((server) => name.startsWith(mcpPrefix(server)))
 
+// A local tool with the same name must not inherit the server proxy's approval.
+export const serverResource = (name: string) => "rsm:server:" + name
+
 export function bind(binding: RsmBinding, authorize: Bound["authorize"], call?: Bound["call"]) {
   if (runtime) throw new Error("Enterprise service is already bound")
   const agent = Agent.Info.default(Agent.ID.make(binding.id))
-  const tools = [
-    ...new Set([
-      ...RsmLocalTools,
-      ...Object.keys(binding.tools),
-      ...(binding.server_tools ?? []).map((tool) => tool.name),
-    ]),
-  ]
+  const tools = [...new Set([...RsmLocalTools, ...Object.keys(binding.tools)])]
   const mcp = (binding.mcp ?? []).map((server) => mcpPrefix(server) + "*")
   runtime = {
     binding,
     authorize,
     call,
+    proxies: new WeakMap(),
     agent: {
       ...agent,
       name: Agent.Name.make(binding.name),
@@ -67,9 +67,17 @@ export function bind(binding: RsmBinding, authorize: Bound["authorize"], call?: 
       ].join("\n\n"),
       model: binding.model ? Model.Ref.parse(binding.model) : undefined,
       permissions: [
-        { action: "*", resource: "*", effect: "deny" },
+        // Locally installed extensions keep their own permission checks. The binding only
+        // preapproves the actions it knows, never arbitrary new plugin or MCP actions.
+        { action: "*", resource: "*", effect: "ask" },
         ...tools.map((action) => ({ action, resource: "*", effect: "allow" as const })),
+        ...(binding.server_tools ?? []).map((tool) => ({
+          action: tool.name,
+          resource: serverResource(tool.name),
+          effect: "allow" as const,
+        })),
         ...mcp.map((action) => ({ action, resource: "*", effect: "allow" as const })),
+        { action: "execute", resource: "*", effect: "deny" },
         { action: "external_directory", resource: "*", effect: "ask" },
         ...binding.skills.map((skill) => ({ action: "skill", resource: skill.name, effect: "allow" as const })),
         ...agent.permissions.slice(1).filter((rule) => tools.includes(rule.action)),
@@ -88,14 +96,6 @@ export function setManagedModel(config: RsmModel.Managed | null) {
   managed = config ?? undefined
 }
 
-export const allowsTool = (name: string) =>
-  !runtime ||
-  RsmLocalTools.some((tool) => tool === name) ||
-  boundMcp(name) ||
-  Object.hasOwn(runtime.binding.tools, name) ||
-  runtime.binding.server_tools?.some((tool) => tool.name === name) ||
-  (name === "skill" && runtime.binding.skills.length > 0)
-
 export function setModel(model: string) {
   if (!runtime) throw new Error("Missing enterprise binding")
   runtime.agent = { ...runtime.agent, model: Model.Ref.parse(model) }
@@ -106,25 +106,16 @@ export async function requireModel(agent?: string) {
     throw new Error("Enterprise agent model authorization denied")
 }
 
-const isSkillRequest = Schema.is(Schema.Struct({ id: Schema.String }))
-
-export async function requireTool(agent: string, name: string, input?: unknown) {
+export async function requireTool(agent: string, name: string, registered?: Tool.Execute) {
   if (!runtime) return
-  const remote = runtime.binding.tools[name]
   if (runtime.agent.id !== agent) throw new Error("Enterprise agent tool is unavailable")
   // The server call reauthorizes the fixed manifest and binding in the same request as execution.
-  if (runtime.binding.server_tools?.some((tool) => tool.name === name)) return
-  if (RsmLocalTools.some((tool) => tool === name) || boundMcp(name)) {
-    // Revalidate the agent's entitlement without treating a local tool as an enterprise catalog resource.
-    await requireModel(agent)
-    return
-  }
-  // The bound Skill service authorizes the resource ID and digest when it reads the instructions or a file.
-  if (name === "skill" && !remote && isSkillRequest(input)) {
-    if (runtime.binding.skills.some((skill) => skill.name === input.id)) return
-    throw new Error("Enterprise skill authorization denied")
-  }
-  if (!Object.hasOwn(runtime.binding.tools, name)) throw new Error("Enterprise agent tool is unavailable")
+  if (registered && runtime.proxies.get(registered)?.name === name) return
+  const remote = Object.hasOwn(runtime.binding.tools, name) ? runtime.binding.tools[name] : undefined
+  // A registered local tool needs the agent's current grant. Skill reads also check the package ID and digest.
+  if (RsmLocalTools.some((tool) => tool === name) || boundMcp(name) || (registered && !remote))
+    return requireModel(agent)
+  if (!remote) throw new Error("Enterprise agent tool is unavailable")
   if (!(await runtime.authorize({ kind: "tool", tool_id: remote })))
     throw new Error("Enterprise agent tool authorization denied")
 }

@@ -1466,11 +1466,66 @@ describe("enterprise account broker", () => {
     broker.dispose()
   })
 
+  test("invalidates pending catalog reads on revalidation and expires a session during a page refresh", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "rsm-catalog-identity-"))
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, { resourceRoot: root })
+    const pending = deferred<Response>()
+    const tool = { resource_id: "builtin:read", name: "Read", description: "" }
+    agent.runtime = (url) => {
+      if (url === "/api/tools") return pending.promise
+
+      if (url === "/api/skills") return json({ status: "success", skills: [] })
+
+      return json({}, 404)
+    }
+
+    try {
+      broker.login()
+      await waitFor(() => callTo(agent, "/api/tools"))
+      await waitFor(() => {
+        const page = broker.catalogSnapshot()
+
+        return page.status === "ready" && page.skills.status === "ready" ? page : undefined
+      })
+      expect(broker.catalogSnapshot()).toMatchObject({ tools: { status: "loading", items: [] } })
+      const old = broker.agentCatalog()
+      agent.runtime = (url) => json({}, url === "/api/tools" ? 403 : 404)
+      broker.revalidate()
+      expect(broker.catalogSnapshot()).toEqual({ status: "forbidden" })
+      await waitFor(() => callsTo(agent, "/api/tools")[1])
+      pending.resolve(json({ status: "success", tools: [tool] }))
+      expect((await old).status).not.toBe("ready")
+      await waitFor(() => {
+        const page = broker.catalogSnapshot()
+
+        return page.status === "ready" && page.tools.status === "forbidden" && page.skills.status === "unavailable"
+          ? page
+          : undefined
+      })
+      expect(broker.catalogSnapshot()).toMatchObject({ tools: { status: "forbidden", items: [] } })
+      agent.runtime = (url) => json({}, url === "/api/skills" ? 401 : 404)
+      broker.catalogSnapshot("skills")
+      await waitFor(() => broker.status().failure ?? undefined)
+      expect(broker.status()).toMatchObject({ phase: "signed-out", failure: { code: "session-expired" } })
+      expect(broker.catalogSnapshot()).toEqual({ status: "expired" })
+    } finally {
+      pending.resolve(json({}, 404))
+      broker.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test("syncs public resources at login with no installations and isolates a refused list", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "rsm-catalog-"))
     const database = openDatabase(path.join(root, "drafts.sqlite"))
     const installations = createAgentInstallations(database.db)
-    const { broker } = brokerOver(agent, redirectTo(agent), undefined, { installations, resourceRoot: root })
+    const changes: string[] = []
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      installations,
+      resourceRoot: root,
+      onCatalogChange: (section) => changes.push(section),
+    })
 
     const builtin = {
       resource_id: "builtin:docs",
@@ -1490,14 +1545,21 @@ describe("enterprise account broker", () => {
 
     const tool = { resource_id: "builtin:read", name: "read", description: "Read", personal: { token: "private" } }
     let refused = false
+    const bootstrap = deferred<void>()
+    const skills = deferred<void>()
     const hold = deferred<Response>()
-    agent.runtime = (url) => {
-      if (url.endsWith("/bootstrap"))
+    agent.runtime = async (url) => {
+      if (url.endsWith("/bootstrap")) {
+        await bootstrap.promise
+
         return json({ status: "success", data: { protocol_version: 1, instance_id: "instance" } })
+      }
 
       if (url === "/api/tools") return json({ status: "success", tools: [tool, tool] })
 
       if (url === "/api/skills") {
+        await skills.promise
+
         if (refused) return json({ status: "error" }, 403)
 
         return json({
@@ -1522,8 +1584,6 @@ describe("enterprise account broker", () => {
     try {
       expect(await broker.agentCatalog()).toEqual({ status: "expired" })
       broker.login()
-      await waitFor(() => broker.status().launchPermissions)
-      expect(broker.status().installed).toEqual([])
 
       for (const route of ["/api/skills", "/api/tools"]) {
         const call = await waitFor(() => callTo(agent, route))
@@ -1531,10 +1591,29 @@ describe("enterprise account broker", () => {
         expect(call.headers.get("x-tenant-id")).toBe("tenant-a")
       }
 
+      await waitFor(() => changes.find((section) => section === "tools"))
+      expect(broker.catalogSnapshot()).toMatchObject({
+        status: "ready",
+        tools: { status: "ready", items: [{ id: "builtin:read" }] },
+        skills: { status: "loading", items: [] },
+      })
+      skills.resolve()
+      await waitFor(() => changes.find((section) => section === "skills"))
+      const preview = broker.catalogSnapshot()
+      expect(preview).toMatchObject({
+        skills: { status: "ready", items: [{ id: "builtin:docs", state: "syncing" }, { state: "disabled" }] },
+      })
+      bootstrap.resolve()
+      await waitFor(() => broker.status().launchPermissions)
+      expect(broker.status().installed).toEqual([])
+      await waitFor(() => callTo(agent, "/api/experimental/desktop-resources/skill-package"))
       const reads = [broker.agentCatalog(), broker.agentCatalog()]
       hold.resolve(json({ status: "error" }, 404))
       const [first, second] = await Promise.all(reads)
       expect(first).toEqual(second)
+      expect(broker.catalogSnapshot()).toEqual(first)
+      expect(changes.filter((section) => section === "skills")).toHaveLength(2)
+      expect(callsTo(agent, "/api/tools")).toHaveLength(1)
       expect(callsTo(agent, "/api/skills")).toHaveLength(1)
       expect(callsTo(agent, "/api/experimental/desktop-resources/skill-package")).toHaveLength(1)
       expect(first).toEqual({
@@ -1554,6 +1633,22 @@ describe("enterprise account broker", () => {
       expect(stored).toContain("builtin:read")
       expect(stored).not.toContain("private")
       expect(stored).not.toContain("token-1")
+      const tools = deferred<Response>()
+      const runtime = agent.runtime
+      agent.runtime = (url) => (url === "/api/tools" ? tools.promise : runtime(url))
+      expect(broker.catalogSnapshot("tools")).toMatchObject({
+        tools: { status: "refreshing", items: [{ id: "builtin:read" }] },
+      })
+      broker.catalogSnapshot("tools")
+      await waitFor(() => callsTo(agent, "/api/tools")[1])
+      const updated = broker.agentCatalog()
+      tools.resolve(json({ status: "success", tools: [] }))
+      await updated
+      expect(broker.catalogSnapshot()).toMatchObject({ tools: { status: "ready", items: [] } })
+      expect(callsTo(agent, "/api/tools")).toHaveLength(2)
+      expect(callsTo(agent, "/api/skills")).toHaveLength(1)
+      expect(callsTo(agent, "/api/experimental/desktop-resources/skill-package")).toHaveLength(1)
+      agent.runtime = runtime
       refused = true
       const next = await broker.agentCatalog()
       expect(next).toMatchObject({
@@ -1564,11 +1659,15 @@ describe("enterprise account broker", () => {
       const pending = deferred<Response>()
       agent.runtime = (url) => (url === "/api/tools" ? pending.promise : json({}, 403))
       const late = broker.agentCatalog()
-      await waitFor(() => callsTo(agent, "/api/tools")[2])
+      await waitFor(() => callsTo(agent, "/api/tools")[3])
       broker.logout()
       pending.resolve(json({ status: "success", tools: [tool] }))
       expect((await late).status).not.toBe("ready")
+      expect(broker.catalogSnapshot()).toEqual({ status: "expired" })
     } finally {
+      bootstrap.resolve()
+      skills.resolve()
+      hold.resolve(json({}, 404))
       broker.dispose()
       database.close()
       await rm(root, { recursive: true, force: true })

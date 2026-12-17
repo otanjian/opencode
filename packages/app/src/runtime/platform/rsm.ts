@@ -133,11 +133,11 @@ export type RsmCatalogSkill = {
   readonly name: string
   readonly description: string
   readonly source: "public_builtin" | "shared"
-  readonly state: "synced" | "catalog-only" | "disabled" | "failed"
+  readonly state: "syncing" | "synced" | "catalog-only" | "disabled" | "failed"
 }
 
 type CatalogPage<T> = {
-  readonly status: "ready" | "forbidden" | "failed" | "unavailable"
+  readonly status: "loading" | "refreshing" | "ready" | "forbidden" | "failed" | "unavailable"
   readonly items: readonly T[]
 }
 
@@ -220,8 +220,9 @@ export type RsmSapUpdate = Partial<{
 export type RsmPlatform = {
   agentAction(request: RsmAgentRequest): Promise<RsmAgentResult>
   listWorkbench(): Promise<RsmWorkbench>
-  /** The skills and tools the server declares for every agent this account installed. */
-  agentCatalog(): Promise<RsmAgentCatalog>
+  /** Read the current public directory. Only explicit refreshes initiate new work. */
+  agentCatalog(refresh?: "skills" | "tools"): Promise<RsmAgentCatalog>
+  onCatalogChanged(listener: (section: "skills" | "tools") => void): () => void
   agentAvatar(id: string): Promise<string | null>
   status(): Promise<RsmStatus>
   setServer(origin: string): Promise<RsmStatus>

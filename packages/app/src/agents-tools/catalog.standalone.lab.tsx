@@ -2,9 +2,8 @@ import { createSignal, Show } from "solid-js"
 import { DialogLabRuntime } from "@/lab/dialog-runtime"
 import type { Platform } from "@/runtime/platform/platform"
 import type { RsmAgentCatalog, RsmStatus, RsmWorkbench } from "@/runtime/platform/rsm"
-import { AgentCatalog } from "./catalog"
-import { SkillCatalog } from "./skills"
-import { ToolCatalog } from "./tools"
+import { Tabs } from "@opencode/ui/tabs"
+import { CatalogTabs } from "./route"
 
 export default { title: "Agent directory", id: "agent-directory" }
 
@@ -46,8 +45,10 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
   )
 
   const [opened, setOpened] = createSignal<string[]>([])
+  const [reads, setReads] = createSignal(0)
   const attempts = new Set<string>()
-  let catalogReads = 0
+  let library: "syncing" | "synced" | "refreshing" | "updated" = "syncing"
+  let changed = (_section: "skills" | "tools") => {}
 
   const sapSnapshot = async () => ({
     settings: {
@@ -92,8 +93,17 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
         return installed.has(id) ? { status: "ready", localId: "native-" + id, server: "lab" } : { status: "missing" }
       },
       agentAvatar: async () => null,
-      agentCatalog: async (): Promise<RsmAgentCatalog> => {
-        catalogReads += 1
+      onCatalogChanged(listener) {
+        changed = listener
+
+        return () => {
+          changed = () => {}
+        }
+      },
+      agentCatalog: async (refresh): Promise<RsmAgentCatalog> => {
+        setReads((count) => count + 1)
+
+        if (refresh === "skills") library = "refreshing"
 
         if (team !== teams[0])
           return { status: "ready", skills: { status: "ready", items: [] }, tools: { status: "forbidden", items: [] } }
@@ -101,16 +111,16 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
         return {
           status: "ready",
           skills: {
-            status: "ready",
+            status: library === "refreshing" ? "refreshing" : "ready",
             items: [
-              ...(catalogReads === 1
+              ...(library !== "updated"
                 ? [
                     {
                       id: "local:invoice",
                       name: "Invoice review",
                       description: "Check invoice totals and tax rates.",
                       source: "shared" as const,
-                      state: "synced" as const,
+                      state: library === "syncing" ? ("syncing" as const) : ("synced" as const),
                     },
                   ]
                 : []),
@@ -252,21 +262,26 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
           Switch team
         </button>
       </Show>
-      <Show when={!props.section || props.section === "agents"}>
-        <AgentCatalog
+      <Show when={props.section === "skills"}>
+        <output aria-label="Catalog reads">{reads()}</output>
+        <button
+          onClick={() => {
+            library = library === "syncing" ? "synced" : "updated"
+            changed("skills")
+          }}
+        >
+          Complete sync
+        </button>
+      </Show>
+      <Tabs variant="line" defaultValue={props.section ?? "agents"}>
+        <CatalogTabs
           openDraft={async (binding) => {
             setOpened((list) => [...list, binding.localId])
 
             return true
           }}
         />
-      </Show>
-      <Show when={props.section === "skills"}>
-        <SkillCatalog />
-      </Show>
-      <Show when={props.section === "tools"}>
-        <ToolCatalog />
-      </Show>
+      </Tabs>
       <output>{opened().join(",")}</output>
     </DialogLabRuntime>
   )

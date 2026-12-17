@@ -157,7 +157,7 @@ export const prepare = Effect.fn("Skill.prepare")(function* (
   const location = locate(skill)
   const directory = location._tag === "virtual" ? uri(skill.id) : location.directory
   // Distributed packages enumerate their verified resources through the same skill:// reader as virtual skills.
-  if (location._tag === "virtual" || (RsmRuntime.current() && virtualFiles)) {
+  if (location._tag === "virtual" || (virtualFiles && isDistributed(skill))) {
     const files = (virtualFiles ?? [])
       .filter((file) => file !== manifest)
       .toSorted()
@@ -186,6 +186,10 @@ export const prepare = Effect.fn("Skill.prepare")(function* (
     output: toModelOutput(skill, files),
   }
 })
+
+export function isDistributed(skill: Info) {
+  return RsmRuntime.current()?.binding.skills.some((item) => item.name === skill.id && item.path === skill.path)
+}
 
 type Entry = {
   readonly info: Types.DeepMutable<Info>
@@ -357,9 +361,10 @@ const layer = Layer.effect(
         })
       }
     }
-    const entries = () => (runtime ? bound : state.get().entries)
+    // The local registry changes as plugins load. An agent package only fills a missing ID.
+    const lookup = (id: ID) => state.get().entries.get(id) ?? bound.get(id)
     const content = Effect.fn("Skill.content")(function* (id: ID) {
-      const entry = entries().get(id)
+      const entry = lookup(id)
       if (!entry) return ""
       // A plugin can set `content` on a lazy skill, and what it set wins.
       if (!entry.load || entry.info.content) return entry.info.content
@@ -370,15 +375,15 @@ const layer = Layer.effect(
       transform: state.transform,
       reload: state.reload,
       get: Effect.fn("Skill.get")(function* (id) {
-        return entries().get(id)?.info
+        return lookup(id)?.info
       }),
       content,
       files: Effect.fn("Skill.files")(function* (id) {
-        const entry = entries().get(id)
+        const entry = lookup(id)
         return entry && Array.from(entry.files.keys())
       }),
       read: Effect.fn("Skill.read")(function* (id, file) {
-        const entry = entries().get(id)
+        const entry = lookup(id)
         if (!entry) return yield* new NotFoundError({ skill: id })
         const value = file === manifest ? yield* content(id) : entry.files.get(file)
         if (value === undefined) return yield* new FileNotFoundError({ skill: id, file })
@@ -386,11 +391,15 @@ const layer = Layer.effect(
         return typeof loaded === "string" ? new TextEncoder().encode(loaded) : loaded
       }),
       list: Effect.fn("Skill.list")(function* () {
-        return Array.from(entries().values(), (entry) => entry.info)
+        const local = state.get().entries
+        const items = Array.from(local.values(), (entry) => entry.info)
+        for (const [id, entry] of bound) {
+          if (!local.has(id)) items.push(entry.info)
+        }
+        return items
       }),
       resolve: Effect.fn("Skill.resolve")(function* (id) {
-        const known = entries().get(ID.make(id))
-        if (runtime) return known?.info
+        const known = lookup(ID.make(id))
         if (known) return known.info
         for (const resolver of state.get().resolvers) {
           const found = yield* resolver(id)
@@ -399,14 +408,14 @@ const layer = Layer.effect(
         return undefined
       }),
       approval: Effect.fn("Skill.approval")(function* (id) {
-        const origin = entries().get(id)?.origin
+        const origin = lookup(id)?.origin
         if (!origin) return { resources: [id], save: [id] }
         const versioned = `${id}@${origin.version}`
         return { resources: [id, versioned], save: [versioned] }
       }),
       instructions: Effect.fn("Skill.instructions")(function* (id) {
         const body = yield* content(id)
-        const origin = entries().get(id)?.origin
+        const origin = lookup(id)?.origin
         if (!origin) return body
         return `This skill comes from MCP server "${origin.server}", not from this machine.\n\n${body}`
       }),

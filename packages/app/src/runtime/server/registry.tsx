@@ -4,7 +4,7 @@ import { batch, createMemo } from "solid-js"
 import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerScope } from "@/runtime/server/scope"
-import { sameLoopbackServer } from "./loopback"
+import { loopbackOrigin, sameLoopbackServer } from "./loopback"
 import type { PluginServerStatus } from "./plugin-machine"
 import { ServerHttp, ServerHttpBase, ServerKey, ServerState } from "./persistence"
 
@@ -163,6 +163,8 @@ export namespace ServerConnection {
     plugin: string
     /** The account's own workspace server; Home prefers it until the user explicitly picks another server. */
     account?: boolean
+    /** Set by the desktop for engines it starts on this machine. Plugin tunnels never set this. */
+    sameMachine?: boolean
     status: PluginServerStatus
     /** The plugin re-resolves the endpoint (e.g. a tunnel), so the connection can drop and come back. */
     managed: boolean
@@ -207,12 +209,14 @@ export namespace ServerConnection {
     return conn.status.type === "ready" ? conn.status.http : undefined
   }
 
-  // The desktop sidecar, or a loopback http connection on the same port as the app's own server. Other loopback
-  // ports may belong to a WSL server, tunnel, or container with a separate filesystem.
+  // Other loopback ports may belong to a WSL server, a tunnel or a container with its own filesystem.
   export const local = (conn?: Any, ownUrl?: string) => {
     if (!conn) return false
 
     if (builtin(conn)) return true
+
+    if (conn.type === "plugin")
+      return !!conn.sameMachine && conn.status.type === "ready" && !!loopbackOrigin(conn.status.http.url)
 
     return conn.type === "http" && sameLoopbackServer(conn.http.url, ownUrl)
   }

@@ -11,7 +11,6 @@ import { InstructionDiscovery } from "../../instruction-discovery.js"
 import { Permission } from "../../permission.js"
 import { SessionInstructions } from "../../session/instructions.js"
 import { AbsolutePath } from "../../schema.js"
-import { RsmRuntime } from "../../rsm-runtime.js"
 import { Skill } from "../../skill.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
 import { Environment } from "../../environment/index.js"
@@ -74,11 +73,7 @@ export const Plugin = {
                 if (!parsed) return yield* new ToolFailure({ message: `File not found: ${input.path}` })
                 const id = parsed.id
                 const skill = yield* skills.get(id)
-                if (
-                  !skill ||
-                  (Skill.locate(skill)._tag !== "virtual" &&
-                    !RsmRuntime.current()?.binding.skills.some((bound) => bound.name === id))
-                )
+                if (!skill || (Skill.locate(skill)._tag !== "virtual" && !Skill.isDistributed(skill)))
                   return yield* new ToolFailure({ message: `File not found: ${input.path}` })
                 const files = [Skill.manifest, ...((yield* skills.files(id)) ?? [])]
                 yield* permission.assert({

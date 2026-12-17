@@ -239,10 +239,10 @@ const getBase = (channel: Exclude<BrandChannel, "local">): Configuration => {
     },
     nsis: {
       include: path.join(packageDir, "resources", "windows", "installer.nsh"),
-      oneClick: true,
+      oneClick: false,
+      allowToChangeInstallationDirectory: true,
       perMachine: false,
       installerIcon: `resources/icons/icon.ico`,
-      installerHeaderIcon: `resources/icons/icon.ico`,
     },
     linux: {
       icon: `resources/icons`,

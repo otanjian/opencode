@@ -2142,7 +2142,7 @@
 }
 
 /* The panel scrolls, so its sides are padded by 5px and taken back by the margin: room for the focus ring of a control
-   at its edge, such as Check for updates and How to add skills. The tabs root's overflow-clip-margin covers the rest. */
+   at its edge, such as Check for updates. The tabs root's overflow-clip-margin covers the rest. */
 .settings-subtabs > [data-slot="tabs-v2-content"] {
   padding-top: 24px;
   padding-inline: 5px;
@@ -2293,15 +2293,6 @@
 .settings-extension-heading,
 .settings-extension-name {
   color: var(--text-strong);
-}
-
-.settings-extension-link {
-  color: var(--v2-text-text-accent) !important;
-  text-decoration: underline;
-}
-
-.settings-extension-link:hover {
-  color: var(--v2-text-text-accent-hover) !important;
 }
 
 .settings-subtabs[data-component="tabs-v2"][data-variant="pill"] > [data-slot="tabs-v2-list"]::before {

@@ -6,6 +6,7 @@ import type {
   RsmAgentCatalog,
   RsmAgentRequest,
   RsmAgentResult,
+  RsmCatalogSection,
   RsmSapStatus,
   RsmSapUpdate,
   RsmStatus,
@@ -105,7 +106,8 @@ export type ElectronAPI = {
   rsm: {
     agentAction(request: RsmAgentRequest): Promise<RsmAgentResult>
     listWorkbench(): Promise<RsmWorkbench>
-    agentCatalog(): Promise<RsmAgentCatalog>
+    agentCatalog(refresh?: RsmCatalogSection): Promise<RsmAgentCatalog>
+    onCatalogChanged(cb: (section: RsmCatalogSection) => void): () => void
     agentAvatar(id: string): Promise<string | null>
     status(): Promise<RsmStatus>
     setServer(origin: string): Promise<RsmStatus>

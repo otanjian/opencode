@@ -1094,9 +1094,7 @@ async function expectRefreshKeeps(page: Page, name: string, path: string, conten
   await expect(label).toBeVisible()
 }
 
-test("Extensions shows only the agent's bound skills, tools, plugins and local or remote MCP servers", async ({
-  page,
-}) => {
+test("Extensions adds agent resources alongside local skills, tools, plugins and MCP servers", async ({ page }) => {
   await mockStressTimeline(page, {
     extensions: {
       tools: [
@@ -1114,20 +1112,21 @@ test("Extensions shows only the agent's bound skills, tools, plugins and local o
         mcp: [{ id: "reporting", name: "Reporting service" }],
       },
     },
-    mcp: ["local-audit", "unbound-gateway"].map((name) => ({ name, status: { status: "connected" as const } })),
-    plugins: ["audit-preview", "unbound-plugin"].map((id) => ({
+    mcp: ["local-audit", "playwright"].map((name) => ({ name, status: { status: "connected" as const } })),
+    plugins: ["audit-preview", "local-plugin"].map((id) => ({
       id,
       source: { type: "package", target: id },
       features: {},
       state: { status: "active" },
     })),
-    skills: ["check", "invoice", "unbound-skill"].map((name) => ({
+    skills: ["check", "invoice", "browser"].map((name) => ({
       id: name,
       name,
       path: fixture.directory + "/" + name + "/SKILL.md",
       content: "Example",
     })),
   })
+  const bindings = await holdRoute(page, (url) => url.pathname === "/api/experimental/desktop/extensions")
   await page.goto(sessionHref(fixture.targetID))
   await page.getByRole("button", { name: "Session details", exact: true }).click()
   const summary = page.getByRole("dialog", { name: "Session details", exact: true })
@@ -1141,15 +1140,19 @@ test("Extensions shows only the agent's bound skills, tools, plugins and local o
   }
 
   const skills = await open("Skills")
+  await bindings.arrived
+  await expect(skills.getByText("browser", { exact: true })).toBeVisible()
+  bindings.release()
   await expect(skills.getByText("check", { exact: true })).toBeVisible()
   await expect(skills.getByText("Agent only", { exact: true })).toBeVisible()
   await expect(skills.getByText("invoice", { exact: true })).toBeVisible()
   await expect(skills.getByText("Shared", { exact: true })).toBeVisible()
-  await expect(skills.getByText("unbound-skill")).toHaveCount(0)
+  await expect(skills.getByText("browser", { exact: true })).toBeVisible()
   await expect(skills.getByRole("button", { name: "New skill with RDAI", exact: true })).toBeEnabled()
   await expect(skills.getByRole("button", { name: "Configuration file", exact: true })).toBeEnabled()
   const tools = await open("Tools")
   await expect(tools.getByText("audit_search", { exact: true })).toBeVisible()
+  await expect(tools.getByText("read", { exact: true })).toBeVisible()
   await expect(tools.getByText("Server", { exact: true })).toBeVisible()
   await expect(tools.getByText("Local", { exact: true })).toBeVisible()
   await expect(tools.getByRole("button", { name: "Add", exact: true })).toBeEnabled()
@@ -1157,15 +1160,15 @@ test("Extensions shows only the agent's bound skills, tools, plugins and local o
   await expect(plugins.getByText("audit-preview", { exact: true })).toBeVisible()
   await expect(plugins.getByText("not-installed", { exact: true })).toBeVisible()
   await expect(plugins.getByText("Not loaded", { exact: true })).toBeVisible()
-  await expect(plugins.getByText("unbound-plugin")).toHaveCount(0)
+  await expect(plugins.getByText("local-plugin", { exact: true })).toBeVisible()
   await expect(plugins.getByRole("button", { name: "Add a plugin with RDAI", exact: true })).toBeEnabled()
   await expect(plugins.getByRole("button", { name: "Configuration file", exact: true })).toBeEnabled()
   const mcp = await open("MCP")
   await expect(mcp.getByRole("switch", { name: "local-audit", exact: true })).toBeVisible()
   await expect(mcp.getByText("Reporting service", { exact: true })).toBeVisible()
   await expect(mcp.getByText("Remote", { exact: true })).toBeVisible()
-  await expect(mcp.getByRole("switch")).toHaveCount(1)
-  await expect(mcp.getByText("unbound-gateway")).toHaveCount(0)
+  await expect(mcp.getByRole("switch")).toHaveCount(2)
+  await expect(mcp.getByRole("switch", { name: "playwright", exact: true })).toBeVisible()
   await expect(mcp.getByRole("button", { name: "Add a server with RDAI", exact: true })).toBeEnabled()
   await expect(mcp.getByRole("button", { name: "Manage MCP servers", exact: true })).toBeEnabled()
   await expect(mcp.getByRole("button", { name: "Configuration file", exact: true })).toBeEnabled()

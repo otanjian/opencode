@@ -1,4 +1,5 @@
 import { RsmRuntime } from "@opencode/core/rsm-runtime"
+import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/core/tool"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
@@ -10,11 +11,9 @@ export const DesktopHandler = HttpApiBuilder.group(Api, "server.desktop", (handl
     response(
       Effect.gen(function* () {
         const registry = yield* Tool.Service
-        const binding = RsmRuntime.current()?.binding
-        const remote = new Map(binding?.server_tools?.map((tool) => [tool.name, tool]))
+        const runtime = RsmRuntime.current()
         const connections = new Map<string, { id: string; name: string }>()
         const tools = (yield* registry.list())
-          .filter((tool) => RsmRuntime.allowsTool(tool.id))
           .map((tool) => {
             const summary = {
               id: tool.id,
@@ -22,23 +21,28 @@ export const DesktopHandler = HttpApiBuilder.group(Api, "server.desktop", (handl
               description: tool.description,
               namespace: tool.options?.namespace,
             }
-            if (!binding) return summary
-            const server = remote.get(tool.id)
+            if (!runtime) return summary
+            const server = runtime.proxies.get(tool.execute)
             if (server?.mcp_server) connections.set(server.mcp_server.id, server.mcp_server)
             return { ...summary, source: server ? ("server" as const) : ("local" as const) }
           })
           .toSorted((a, b) => a.id.localeCompare(b.id))
-        if (!binding) return { tools }
+        if (!runtime) return { tools }
+        const binding = runtime.binding
+        const skills = yield* Skill.Service
+        const active = new Set((yield* skills.list()).filter(Skill.isDistributed).map((skill) => skill.id))
 
         return {
           tools,
           binding: {
             agent: binding.id,
-            skills: binding.skills.map((skill) => ({
-              id: skill.resource_id,
-              name: skill.name,
-              source: skill.authorization_source ?? "agent",
-            })),
+            skills: binding.skills
+              .filter((skill) => active.has(Skill.ID.make(skill.name)))
+              .map((skill) => ({
+                id: skill.resource_id,
+                name: skill.name,
+                source: skill.authorization_source ?? "agent",
+              })),
             plugins: [...new Set(binding.plugins ?? [])],
             localMcp: binding.mcp ?? [],
             mcp: [...connections.values()],

@@ -4,14 +4,18 @@ import { Icon } from "@opencode/ui/icon"
 import { Keybind } from "@opencode/ui/keybind"
 import { Menu } from "@opencode/ui/menu"
 import { useLanguage } from "@/runtime/i18n/language"
+import { usePlatform } from "@/runtime/platform/platform"
 import { createRsmAccount } from "@/runtime/rsm/account"
 import { useSettingsDialog } from "@/settings/command"
 import { useCommand } from "@/shell/commands/command"
 import "./sidebar-account.css"
 
+const checkUpdates = "updater.check"
+
 export function SidebarAccount(props: { compact?: boolean }) {
   const account = createRsmAccount()
   const language = useLanguage()
+  const platform = usePlatform()
   const command = useCommand()
   const openSettings = useSettingsDialog()
   const identity = () => account.status()?.account
@@ -31,6 +35,18 @@ export function SidebarAccount(props: { compact?: boolean }) {
               <Menu.Item onSelect={openSettings} shortcut={<Keybind keys={command.keybindParts("settings.open")} />}>
                 <Icon name="settings-gear" />
                 {language.t("sidebar.settings")}
+              </Menu.Item>
+              <Menu.Item
+                disabled={!command.options.some((option) => option.id === checkUpdates && !option.disabled)}
+                onSelect={() => command.trigger(checkUpdates)}
+                shortcut={
+                  <bdi dir="ltr" class="text-v2-text-text-muted">
+                    {platform.version ? `v${platform.version}` : language.t("settings.about.devVersion")}
+                  </bdi>
+                }
+              >
+                <Icon name="outline-rotate-clockwise" />
+                {language.t("error.page.action.checkUpdates")}
               </Menu.Item>
               <Menu.Separator />
               <Menu.Item onSelect={account.signOut}>

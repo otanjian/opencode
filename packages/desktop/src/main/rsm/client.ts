@@ -899,33 +899,38 @@ const decodeTools = Schema.decodeUnknownOption(
 
 export type CatalogScope = Pick<RsmAgentRequest, "origin" | "userId" | "tenantId"> & { instanceId?: string }
 
-export async function readCatalog(scope: CatalogScope, token: string, signal: AbortSignal) {
-  const get = async <A>(path: string, parse: (reply: Reply) => A | undefined) => {
-    const reply = await requestOrFailure(
-      scope.origin,
-      path,
-      { method: "GET", tenant: scope.tenantId, token, cache: "no-store" },
-      signal,
-    )
+export function readSkills(scope: CatalogScope, token: string, signal: AbortSignal) {
+  return readCatalog(scope, token, signal, "/api/skills", (reply) => decode(reply, decodeSkills))
+}
 
-    if (!reply.ok) return { status: "failed" } as const
+export function readTools(scope: CatalogScope, token: string, signal: AbortSignal) {
+  return readCatalog(scope, token, signal, "/api/tools", (reply) => decode(reply, decodeTools))
+}
 
-    if (reply.value.status === 401) return { status: "expired" } as const
+async function readCatalog<A>(
+  scope: CatalogScope,
+  token: string,
+  signal: AbortSignal,
+  path: string,
+  parse: (reply: Reply) => A | undefined,
+) {
+  const reply = await requestOrFailure(
+    scope.origin,
+    path,
+    { method: "GET", tenant: scope.tenantId, token, cache: "no-store" },
+    signal,
+  )
 
-    if (reply.value.status === 403) return { status: "forbidden" } as const
+  if (!reply.ok) return { status: "failed" } as const
 
-    if ([404, 503].includes(reply.value.status)) return { status: "unavailable" } as const
-    const data = reply.value.status === 200 ? parse(reply.value) : undefined
+  if (reply.value.status === 401) return { status: "expired" } as const
 
-    return data ? ({ status: "ready", data } as const) : ({ status: "failed" } as const)
-  }
+  if (reply.value.status === 403) return { status: "forbidden" } as const
 
-  const [skills, tools] = await Promise.all([
-    get("/api/skills", (reply) => decode(reply, decodeSkills)),
-    get("/api/tools", (reply) => decode(reply, decodeTools)),
-  ])
+  if ([404, 503].includes(reply.value.status)) return { status: "unavailable" } as const
+  const data = reply.value.status === 200 ? parse(reply.value) : undefined
 
-  return { skills, tools }
+  return data ? ({ status: "ready", data } as const) : ({ status: "failed" } as const)
 }
 
 const decodePublicPackage = Schema.decodeUnknownOption(

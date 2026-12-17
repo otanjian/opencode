@@ -71,7 +71,14 @@ const layer = Layer.effect(
     }
     const state = State.create<Data, Editor>({
       name: "agent",
-      initial: () => ({ agents: new Map() }),
+      initial: () => {
+        // Apply config and plugin permission transforms to the bound agent too. A fresh
+        // copy prevents a rebuild or another Location from accumulating browser denies.
+        const bound = RsmRuntime.current()?.agent
+        const agents: Data["agents"] = new Map()
+        if (bound) agents.set(bound.id, structuredClone(bound) as Types.DeepMutable<Info>)
+        return { agents }
+      },
       editor: (editor) => ({
         list: () => Array.fromIterable(editor.agents.values()),
         get: (id) => editor.agents.get(id),
@@ -96,7 +103,8 @@ const layer = Layer.effect(
       const bound = RsmRuntime.current()?.agent
       if (!bound) return local
       const agents = new Map([...local.agents].filter(([, agent]) => agent.hidden))
-      agents.set(bound.id, bound as Types.DeepMutable<Info>)
+      const current = local.agents.get(bound.id)
+      if (current) agents.set(bound.id, { ...bound, permissions: current.permissions } as Types.DeepMutable<Info>)
       return { agents, default: bound.id }
     }
     return Service.of({

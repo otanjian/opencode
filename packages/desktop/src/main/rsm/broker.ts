@@ -8,6 +8,7 @@ import type {
   RsmAgentCatalog,
   RsmAgentRequest,
   RsmAgentResult,
+  RsmCatalogSection,
   RsmError,
   RsmStatus,
   RsmWorkbench,
@@ -34,7 +35,8 @@ import {
 } from "./client"
 import { initialState, snapshot, transition, type Command, type Event } from "./machine"
 import { AgentAccess } from "./agent-access"
-import { publicSource, syncCatalog } from "./shared"
+import { publicSource } from "./shared"
+import { createCatalog } from "./catalog"
 import { enterpriseEnabled, parseEnterpriseOrigin, resolveEnterpriseClientID, resolveEnterpriseOrigin } from "./mode"
 
 /** The loopback host the redirect must come back to; the literal address keeps `localhost` resolution out of it. */
@@ -81,6 +83,7 @@ export type RsmBrokerOptions = {
     endpoint(): { readonly url: string; readonly directory: string; readonly name: string } | undefined
   }
   readonly resourceRoot?: string
+  readonly onCatalogChange?: (section: RsmCatalogSection) => void
   readonly invalidate?: (agent: string) => void
 }
 
@@ -124,7 +127,8 @@ export function createRsmBroker(options: RsmBrokerOptions) {
   let modelRequest: AbortController | undefined
 
   let agentScope = new AbortController()
-  let refresh: { controller: AbortController; result: Promise<RsmAgentCatalog> } | undefined
+  let resourceScope = new AbortController()
+  let catalog: ReturnType<typeof createCatalog> | undefined
   let access: AgentAccess.State = { status: "idle" }
   const actions = new Map<string, Promise<RsmAgentResult>>()
 
@@ -179,8 +183,9 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     if (identityChanged || permissionChanged) {
       access = AgentAccess.transition(access, { type: "reset" })
       options.chatSync?.stop()
-      refresh?.controller.abort()
-      refresh = undefined
+      resourceScope.abort()
+      resourceScope = new AbortController()
+      catalog = undefined
 
       if (identityChanged || next.state.status !== "signed-in" || next.state.permission.status !== "verified")
         options.account?.stop()
@@ -200,7 +205,14 @@ export function createRsmBroker(options: RsmBrokerOptions) {
         token: state.token,
       })
       access = AgentAccess.transition(access, { type: "load", attempt: state.attempt })
-      void refreshResources()
+      const signal = resourceScope.signal
+      const scope = { origin, tenantId: event.tenantId, userId: state.account.userId }
+      void loadResources(scope, state.attempt, state.token, signal)
+        .catch((): RsmAgentCatalog => ({ status: "failed" }))
+        .then((result) => {
+          if (!signal.aborted && result.status === "expired")
+            dispatch({ type: "account.failed", attempt: event.attempt, failure: { code: "session-expired" } })
+        })
 
       // Kept separate from account validation: model failure does not sign the account out or block other work.
       if (modelSync) dispatch({ type: "model.sync-requested" })
@@ -478,34 +490,16 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     dispatch({ type: "logout.settled", attempt, confirmed })
   }
 
-  async function refreshResources(): Promise<RsmAgentCatalog> {
+  function catalogSnapshot(refresh?: RsmCatalogSection): RsmAgentCatalog {
     if (state.status !== "signed-in") return { status: "expired" }
 
     if (!state.tenantId || state.permission.status !== "verified") return { status: "forbidden" }
 
-    if (refresh) return refresh.result
-    const controller = new AbortController()
-    const signal = AbortSignal.any([agentScope.signal, controller.signal])
-    const session = state
-    const scope = { origin, tenantId: state.tenantId, userId: state.account.userId }
+    if (!catalog) return { status: "unavailable" }
 
-    const result = loadResources(scope, session.attempt, session.token, signal)
-      .catch((): RsmAgentCatalog => ({ status: "failed" }))
-      .then((catalog): RsmAgentCatalog => {
-        if (signal.aborted) return { status: "failed" }
+    if (refresh) void catalog[refresh].refresh()
 
-        if (catalog.status === "expired")
-          dispatch({ type: "account.failed", attempt: session.attempt, failure: { code: "session-expired" } })
-
-        return catalog
-      })
-      .finally(() => {
-        if (refresh?.controller === controller) refresh = undefined
-      })
-
-    refresh = { controller, result }
-
-    return result
+    return catalog.snapshot()
   }
 
   async function loadResources(
@@ -514,10 +508,26 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     token: string,
     signal: AbortSignal,
   ): Promise<RsmAgentCatalog> {
-    const instance =
+    const bootstrap =
       options.runtime || options.account || options.resourceRoot
-        ? await readRuntimeInstance(scope.origin, token, signal)
-        : ({ status: "runtime-missing" } as const)
+        ? readRuntimeInstance(scope.origin, token, signal)
+        : Promise.resolve({ status: "runtime-missing" } as const)
+
+    // Directory metadata is independent of the instance ID needed for package storage.
+    if (options.resourceRoot) {
+      catalog = createCatalog(
+        { root: options.resourceRoot, scope, token, signal },
+        (section) => options.onCatalogChange?.(section),
+        () => dispatch({ type: "account.failed", attempt, failure: { code: "session-expired" } }),
+      )
+    }
+
+    const directory =
+      catalog?.sync(bootstrap.then((result) => (result.status === "ready" ? result.instanceId : undefined))) ??
+      ({ status: "unavailable" } as const)
+
+    const packages = catalog?.skills.pending()
+    const instance = await bootstrap
 
     if (signal.aborted) return { status: "failed" }
 
@@ -526,15 +536,6 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     // The account workspace belongs to the session, even without a server-managed model.
     if (instance.status === "ready")
       void options.account?.start({ ...scope, instanceId: instance.instanceId }).catch(() => false)
-
-    const directory = options.resourceRoot
-      ? syncCatalog(
-          options.resourceRoot,
-          { ...scope, ...(instance.status === "ready" && { instanceId: instance.instanceId }) },
-          token,
-          signal,
-        ).catch((): RsmAgentCatalog => ({ status: "failed" }))
-      : ({ status: "unavailable" } as const)
 
     if (access.status !== "loading") return directory
     const installed = options.installations?.list(scope) ?? {}
@@ -556,7 +557,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
           if (changed || !saved?.manifest || resource.manifest.skills.length) {
             // The library's download may already be in flight for this exact revision.
-            if (usesLibrary(resource.manifest) && (await directory).status === "expired")
+            if (usesLibrary(resource.manifest) && (await packages)?.status === "expired")
               return [id, { status: "expired" }]
 
             if (signal.aborted) return [id, { status: "forbidden" }]
@@ -665,10 +666,10 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     )
       return { status: "changed" }
 
-    if (input.action === "install" && refresh && usesLibrary(resource.manifest)) {
-      const catalog = await refresh.result
+    if (input.action === "install" && usesLibrary(resource.manifest)) {
+      const synced = await catalog?.skills.pending()
 
-      if (catalog.status === "expired") return { status: "expired" }
+      if (synced?.status === "expired") return { status: "expired" }
 
       if (signal.aborted) return { status: "forbidden" }
     }
@@ -772,7 +773,10 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       }
     },
 
-    agentCatalog: refreshResources,
+    catalogSnapshot,
+    async agentCatalog(): Promise<RsmAgentCatalog> {
+      return catalog ? catalog.sync() : catalogSnapshot()
+    },
 
     async agentAvatar(id: string) {
       if (state.status !== "signed-in" || state.permission.status !== "verified" || !state.tenantId) return null
@@ -848,6 +852,8 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       options.chatSync?.stop()
       options.account?.stop()
       agentScope.abort()
+      resourceScope.abort()
+      catalog = undefined
       abortRequest()
       abortModel()
       clearModel()

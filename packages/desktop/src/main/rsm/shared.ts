@@ -2,8 +2,9 @@ import { Option, Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
-import type { RsmAgentCatalog, RsmCatalogSkill, RsmCatalogTool } from "../../shared/ipc-rpc/rsm"
-import { readCatalog, readPublicPackage, RuntimePackageError, type CatalogScope } from "./client"
+import type { RsmCatalogSkill, RsmCatalogTool } from "../../shared/ipc-rpc/rsm"
+import { readSkills, readTools, readPublicPackage, RuntimePackageError, type CatalogScope } from "./client"
+import type { CatalogPage } from "./catalog-machine"
 import { installSkill } from "./packages"
 
 export const keyOf = (parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
@@ -32,33 +33,69 @@ const decodeIndex = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/)))),
 )
 
-async function save(file: string, body: string, signal: AbortSignal) {
+export async function save(file: string, body: string, signal?: AbortSignal) {
   const staging = file + "." + randomUUID()
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
 
   try {
     await writeFile(staging, body, { flag: "wx", mode: 0o600, signal })
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     await rename(staging, file)
   } finally {
     await rm(staging, { force: true })
   }
 }
 
-export async function syncCatalog(
-  root: string,
-  scope: CatalogScope,
-  token: string,
-  signal: AbortSignal,
-): Promise<RsmAgentCatalog> {
-  const { skills, tools } = await readCatalog(scope, token, signal)
+export type CatalogInput = {
+  root: string
+  scope: CatalogScope
+  token: string
+  signal: AbortSignal
+  instance: Promise<string | undefined>
+}
 
-  if (signal.aborted) return { status: "failed" }
+const order = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
 
-  if (skills.status === "expired" || tools.status === "expired") return { status: "expired" }
-  const pool = scope.instanceId ? sharedPool(root, { ...scope, instanceId: scope.instanceId }) : undefined
-  const library = new Map<string, RsmCatalogSkill>()
+export async function syncTools(
+  input: CatalogInput,
+  preview: (page: CatalogPage.Page<RsmCatalogTool>) => void,
+): Promise<CatalogPage.Result<RsmCatalogTool>> {
+  const tools = await readTools(input.scope, input.token, input.signal)
+
+  if (tools.status === "expired") return tools
   const directory = new Map<string, RsmCatalogTool>()
+
+  for (const tool of tools.data?.tools ?? []) {
+    directory.set(tool.resource_id, {
+      id: tool.resource_id,
+      name: tool.name,
+      description: tool.description,
+      explicit: tool.requires_explicit_binding ?? false,
+    })
+  }
+
+  const result = { status: tools.status, items: [...directory.values()].sort(order) }
+
+  if (tools.status !== "ready" && tools.status !== "forbidden") return result
+  preview(result)
+  const instanceId = await input.instance
+
+  if (instanceId) {
+    const pool = sharedPool(input.root, { ...input.scope, instanceId })
+    await save(pool.tools, JSON.stringify(result.items), input.signal)
+  }
+
+  return result
+}
+
+export async function syncSkills(
+  input: CatalogInput,
+  preview: (page: CatalogPage.Page<RsmCatalogSkill>) => void,
+): Promise<CatalogPage.Result<RsmCatalogSkill>> {
+  const skills = await readSkills(input.scope, input.token, input.signal)
+
+  if (skills.status === "expired") return skills
+  const library = new Map<string, RsmCatalogSkill>()
 
   for (const skill of skills.data?.skills ?? []) {
     const source = publicSource(skill.authorization_source, skill.resource_id)
@@ -73,63 +110,56 @@ export async function syncCatalog(
     })
   }
 
-  for (const tool of tools.data?.tools ?? []) {
-    directory.set(tool.resource_id, {
-      id: tool.resource_id,
-      name: tool.name,
-      description: tool.description,
-      explicit: tool.requires_explicit_binding ?? false,
-    })
-  }
-
-  const order = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
-  const toolItems = [...directory.values()].sort(order)
   const skillItems = [...library.values()].sort(order)
-  const toolPage = { status: tools.status, items: toolItems }
-  const skillPage = { status: skills.status, items: skillItems }
 
-  if (!pool) return { status: "ready", skills: skillPage, tools: toolPage }
+  if (skills.status !== "ready" && skills.status !== "forbidden") return { status: skills.status, items: [] }
 
-  if (tools.status === "ready" || tools.status === "forbidden") {
-    await save(pool.tools, JSON.stringify(toolItems), signal).catch(() => {
-      toolPage.status = "failed"
-    })
-  }
+  const page = { status: skills.status, items: skillItems }
+  preview(
+    skillItems.some((skill) => skill.state !== "disabled")
+      ? {
+          status: "ready",
+          items: skillItems.map((skill) => (skill.state === "disabled" ? skill : { ...skill, state: "syncing" })),
+        }
+      : page,
+  )
 
-  if (skills.status === "ready" || skills.status === "forbidden") {
-    const contents = await readFile(pool.index, "utf8").catch(() => "")
-    const previous = Option.getOrUndefined(decodeIndex(contents))
-    const installed = new Map<string, string>()
-    // Bound the number of complete packages in memory independently of the size of the directory.
+  const instanceId = await input.instance
 
-    for (let start = 0; start < skillItems.length; start += 3) {
-      signal.throwIfAborted()
+  if (!instanceId) return page
+  const scope = { ...input.scope, instanceId }
+  const pool = sharedPool(input.root, scope)
+  const signal = input.signal
+  const contents = await readFile(pool.index, "utf8").catch(() => "")
+  const previous = Option.getOrUndefined(decodeIndex(contents))
+  const installed = new Map<string, string>()
+  // Bound the number of complete packages in memory independently of the size of the directory.
 
-      const results = await Promise.all(
-        skillItems.slice(start, start + 3).map(async (skill) => {
-          if (skill.state === "disabled") return
+  for (let start = 0; start < skillItems.length; start += 3) {
+    signal.throwIfAborted()
 
-          return syncSkill(pool, scope, token, signal, skill, previous?.[skill.id])
-        }),
-      )
+    const results = await Promise.all(
+      skillItems.slice(start, start + 3).map(async (skill) => {
+        if (skill.state === "disabled") return
 
-      for (const [offset, result] of results.entries()) {
-        if (!result) continue
+        return syncSkill(pool, scope, input.token, signal, skill, previous?.[skill.id])
+      }),
+    )
 
-        if (result.state === "expired") return { status: "expired" }
-        const skill = skillItems[start + offset]
-        skillItems[start + offset] = { ...skill, state: result.state }
+    for (const [offset, result] of results.entries()) {
+      if (!result) continue
 
-        if (result.state === "synced") installed.set(skill.id, result.digest)
-      }
+      if (result.state === "expired") return { status: "expired" }
+      const skill = skillItems[start + offset]
+      skillItems[start + offset] = { ...skill, state: result.state }
+
+      if (result.state === "synced") installed.set(skill.id, result.digest)
     }
-
-    await save(pool.index, JSON.stringify(Object.fromEntries(installed)), signal).catch(() => {
-      skillPage.status = "failed"
-    })
   }
 
-  return signal.aborted ? { status: "failed" } : { status: "ready", skills: skillPage, tools: toolPage }
+  await save(pool.index, JSON.stringify(Object.fromEntries(installed)), signal)
+
+  return page
 }
 
 async function syncSkill(

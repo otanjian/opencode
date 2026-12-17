@@ -184,33 +184,10 @@ function ServiceMenu(props: ServiceProps & { mobile?: boolean; name: string; mcp
     },
   )
 
-  // Wait for the server's binding before showing any local inventory.
-  const scoped = (source: ServiceSource): ServiceSource => {
-    const pending = () =>
-      extensions.view().status === "loading" ||
-      (extensions.view().status === "error" && props.session.server.id.startsWith("rsm:"))
-
-    return {
-      get view() {
-        return pending() ? extensions.view() : source.view
-      },
-      get count() {
-        return pending() ? 0 : source.count
-      },
-      get failed() {
-        return !pending() && source.failed
-      },
-      retry: () => (pending() ? extensions.retry() : source.retry()),
-      refresh: source.refresh,
-      Body: source.Body,
-      Footer: source.Footer,
-    }
-  }
-
   const sources: Record<Service, ServiceSource> = {
-    mcp: scoped(useMcp(props, props.mcp, () => dispatch({ type: "close", focusRow: false }), binding)),
-    plugins: scoped(usePlugins(props, binding)),
-    skills: scoped(useSkills(props, binding)),
+    mcp: useMcp(props, props.mcp, () => dispatch({ type: "close", focusRow: false }), binding),
+    plugins: usePlugins(props, binding),
+    skills: useSkills(props, binding),
     tools: useTools(props, extensions),
   }
 
@@ -634,13 +611,7 @@ function useMcp(props: ServiceProps, controllers: McpControllers, close: () => v
     },
   })
 
-  const servers = createMemo(() => {
-    const local = binding()?.localMcp
-
-    return (list() ?? [])
-      .filter((server) => !local || local.includes(server.name))
-      .toSorted((a, b) => a.name.localeCompare(b.name))
-  })
+  const servers = createMemo(() => (list() ?? []).toSorted((a, b) => a.name.localeCompare(b.name)))
 
   const remote = () => binding()?.mcp ?? []
 
@@ -813,7 +784,7 @@ function usePlugins(props: ServiceProps, binding: Binding): ServiceSource {
 
   return useCatalog(props, "plugins", load, () => {
     const plugins = load.view().value ?? []
-    const declared = binding()?.plugins
+    const declared = new Set(binding()?.plugins)
 
     const item = (plugin: PluginInfo): CatalogItem => ({
       name: pluginLabel(plugin),
@@ -822,15 +793,22 @@ function usePlugins(props: ServiceProps, binding: Binding): ServiceSource {
       path: undefined,
     })
 
-    if (!declared) return plugins.filter((plugin) => plugin.source.type !== "builtin").map(item)
+    const installed = plugins.filter(
+      (plugin) => plugin.source.type !== "builtin" || (plugin.id && declared.has(plugin.id)),
+    )
 
-    return declared.map((id) => {
-      const plugin = plugins.find((entry) => entry.id === id)
+    const missing = [...declared].filter((id) => !plugins.some((plugin) => plugin.id === id))
 
-      return plugin
-        ? item(plugin)
-        : { name: id, label: ctx.t("plugins.notLoaded"), status: undefined, error: undefined, path: undefined }
-    })
+    return [
+      ...installed.map(item),
+      ...missing.map((name) => ({
+        name,
+        label: ctx.t("plugins.notLoaded"),
+        status: undefined,
+        error: undefined,
+        path: undefined,
+      })),
+    ]
   })
 }
 
@@ -856,18 +834,19 @@ function useSkills(props: ServiceProps, binding: Binding): ServiceSource {
 
   return useCatalog(props, "skills", load, () => {
     const skills = list() ?? []
-    const selected = binding()?.skills
+    const selected = new Map(binding()?.skills.map((skill) => [skill.name, skill.source]))
 
-    if (!selected)
-      return skills.map((skill) => ({ name: skill.name, status: undefined, error: undefined, path: skill.path }))
+    return skills.map((skill) => {
+      const source = selected.get(skill.id)
 
-    return selected.map((skill) => ({
-      name: skill.name,
-      status: undefined,
-      error: undefined,
-      path: skills.find((entry) => entry.name === skill.name)?.path,
-      label: ctx.t(skill.source === "shared" || skill.source === "public_builtin" ? "skills.shared" : "skills.agent"),
-    }))
+      return {
+        name: skill.name,
+        status: undefined,
+        error: undefined,
+        path: skill.path,
+        label: source && ctx.t(source === "shared" || source === "public_builtin" ? "skills.shared" : "skills.agent"),
+      }
+    })
   })
 }
 

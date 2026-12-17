@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { syncCatalog } from "./shared"
+import { createCatalog } from "./catalog"
 
 const sha = (value: string) => "sha256:" + createHash("sha256").update(value).digest("hex")
 
@@ -62,8 +62,20 @@ test("public sync verifies complete packages, reuses digests, repairs corrupt by
     },
   })
 
-  const sync = () =>
-    syncCatalog(root, { ...scope, origin: service.url.origin }, "synthetic", new AbortController().signal)
+  const controller = new AbortController()
+
+  const catalog = createCatalog(
+    {
+      root,
+      scope: { ...scope, origin: service.url.origin },
+      token: "synthetic",
+      signal: controller.signal,
+    },
+    () => {},
+    () => controller.abort(),
+  )
+
+  const sync = () => catalog.sync(Promise.resolve(scope.instanceId))
 
   const synced = {
     status: "ready",
@@ -117,6 +129,7 @@ test("public sync verifies complete packages, reuses digests, repairs corrupt by
     mode = "expired"
     expect(await sync()).toEqual({ status: "expired" })
   } finally {
+    controller.abort()
     service.stop(true)
     await rm(root, { recursive: true, force: true })
   }

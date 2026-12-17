@@ -10,7 +10,7 @@ import { RsmModel } from "@opencode/schema/rsm-model"
 import { Option, Schema } from "effect"
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdir, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, stat } from "node:fs/promises"
 import type { RsmSync } from "@opencode/schema/rsm-sync"
 import type { createSyncSources } from "./sync-sources"
 import path from "node:path"
@@ -19,7 +19,7 @@ import type { RsmAgentResult } from "../../shared/ipc-rpc/rsm"
 import type { RsmBrokerOptions } from "./broker"
 import { RuntimePackageError, type RuntimeManifest } from "./client"
 import { installSkill } from "./packages"
-import { sharedPool, publicSource, keyOf } from "./shared"
+import { sharedPool, publicSource, keyOf, save } from "./shared"
 import { engineEnvironment } from "../service/engine-resources"
 
 const localTools = new Map<string, string>([
@@ -44,15 +44,11 @@ export type AccountIdentity = {
  * The key is never part of this document: it arrives over the private channel and stays in process memory. The
  * account and enterprise services read this file, so their catalog exposes the same model the UI selects.
  */
-export function managedDocument(
-  config: RsmModel.Managed,
-  mcp?: Readonly<Record<string, { readonly type: "remote"; readonly url: string; readonly codemode: false }>>,
-) {
+export function managedDocument(config: RsmModel.Managed) {
   const capabilities = config.model.capabilities
 
   return {
     $schema: "https://opencode.ai/config.json",
-    ...mcpSection(mcp),
     model: `${RsmModel.providerID}/${config.model.id}`,
     providers: {
       [RsmModel.providerID]: {
@@ -76,22 +72,85 @@ export function managedDocument(
   }
 }
 
-/** A cleared runtime keeps a valid config document without the managed provider or default model. */
-const clearedDocument = (mcp?: McpServers) => ({
-  $schema: "https://opencode.ai/config.json",
-  ...mcpSection(mcp),
-})
-
 type McpServers = Readonly<Record<string, { readonly type: "remote"; readonly url: string; readonly codemode: false }>>
 
-const mcpSection = (mcp?: McpServers) => (mcp && Object.keys(mcp).length > 0 ? { mcp: { servers: { ...mcp } } } : {})
+const fields = Schema.Record(Schema.String, Schema.Unknown)
+
+const decodeDocument = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.StructWithRest(
+      Schema.Struct({
+        model: Schema.optionalKey(Schema.String),
+        providers: Schema.optionalKey(fields),
+        mcp: Schema.optionalKey(
+          Schema.StructWithRest(Schema.Struct({ servers: Schema.optionalKey(fields) }), [fields]),
+        ),
+      }),
+      [fields],
+    ),
+  ),
+)
+
+function readDocument(file: string) {
+  return readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+
+    return "{}"
+  })
+}
+
+async function updateDocument(directory: string, config: RsmModel.Managed | undefined, mcp?: McpServers) {
+  const file = path.join(directory, "opencode.json")
+  const current = await readDocument(file)
+  const local = { ...decodeDocument(current) }
+  const providers = { ...local.providers }
+
+  delete providers[RsmModel.providerID]
+
+  if (local.model?.startsWith(RsmModel.providerID + "/")) delete local.model
+
+  if (local.providers) local.providers = providers
+
+  if (config) {
+    const document = managedDocument(config)
+    local.model = document.model
+    local.providers = { ...providers, ...document.providers }
+  }
+
+  // Only a gateway entry we added and the user has not edited can follow a port change.
+  const index = path.join(directory, "rdai-mcp.json")
+  const previous = mcp || local.mcp?.servers ? await readDocument(index) : "{}"
+  const owned = Schema.decodeUnknownSync(Schema.fromJsonString(fields))(previous)
+  const servers = { ...local.mcp?.servers }
+  const next: Record<string, string> = {}
+
+  for (const [name, server] of Object.entries(servers)) {
+    if (owned[name] === keyOf([JSON.stringify(server)])) delete servers[name]
+  }
+
+  for (const [name, server] of Object.entries(mcp ?? {})) {
+    if (Object.hasOwn(servers, name) || Object.hasOwn(local.mcp ?? {}, name)) continue
+    servers[name] = server
+    next[name] = keyOf([JSON.stringify(server)])
+  }
+
+  if (local.mcp?.servers || Object.keys(servers).length) local.mcp = { ...local.mcp, servers }
+
+  const body = JSON.stringify({ $schema: "https://opencode.ai/config.json", ...local }, null, 2)
+
+  if (body !== current) await save(file, body)
+
+  if (JSON.stringify(next) !== previous) await save(index, JSON.stringify(next))
+
+  return Object.keys(next)
+}
 
 export function createDesktopRuntime(options: {
   root: string
   /** The real home directory a service that is not tied to an agent starts in. */
   home: string
   command: () => Promise<readonly string[]>
-  credential: (url: string, password?: string) => void
+  credential: (url: string, connection?: { id: string; password: string }) => void
   changed: () => void
   /** Local MCP servers an agent may use, keyed by the names its binding also lists. */
   mcp?: (manifest: RuntimeManifest) => McpServers | undefined
@@ -125,17 +184,12 @@ export function createDesktopRuntime(options: {
   let managedConfig: RsmModel.Managed | undefined
 
   // Writes for one directory are serialized so a quick refresh cannot leave the older document on disk.
-  const writes = new Map<string, Promise<void>>()
+  const writes = new Map<string, Promise<string[]>>()
 
   function writeConfig(directory: string, config: RsmModel.Managed | undefined, mcp?: McpServers) {
-    const document = config ? managedDocument(config, mcp) : clearedDocument(mcp)
-    const body = JSON.stringify(document, null, 2)
     const previous = writes.get(directory) ?? Promise.resolve()
 
-    const next = previous
-      .then(() => mkdir(directory, { recursive: true, mode: 0o700 }))
-      .then(() => writeFile(path.join(directory, "opencode.json"), body, { encoding: "utf8", mode: 0o600 }))
-      .catch(() => {})
+    const next = previous.then(() => updateDocument(directory, config, mcp)).catch(() => [])
 
     writes.set(directory, next)
 
@@ -205,11 +259,13 @@ export function createDesktopRuntime(options: {
           const definition = Schema.decodeUnknownOption(RsmServerTool)(tool)
 
           if (tool.compatibility === "supported" && Option.isSome(definition)) {
-            if (
-              localTools.has(definition.value.name) ||
-              serverTools.some((item) => item.name === definition.value.name)
-            )
-              return { status: "incompatible" }
+            if (localTools.has(definition.value.name)) {
+              if (tool.required) return { status: "incompatible" }
+
+              continue
+            }
+
+            if (serverTools.some((item) => item.name === definition.value.name)) return { status: "incompatible" }
             serverTools.push(definition.value)
             continue
           }
@@ -295,7 +351,7 @@ export function createDesktopRuntime(options: {
     abort.addEventListener("abort", remove, { once: true })
 
     // The catalog document must exist before the service reads its configuration at boot.
-    await writeConfig(config, managedConfig, mcp)
+    const managedServers = await writeConfig(config, managedConfig, mcp)
     let childRef: ReturnType<typeof spawn> | undefined
 
     const ready = (async (): Promise<RsmAgentResult> => {
@@ -321,7 +377,7 @@ export function createDesktopRuntime(options: {
         instructions: manifest.instructions,
         model: model?.includes("/") ? model : null,
         tools,
-        mcp: mcp ? Object.keys(mcp) : [],
+        mcp: managedServers,
         server_tools: serverTools,
         plugins: manifest.desktop_plugins ?? [],
         skills,
@@ -487,7 +543,7 @@ export function createDesktopRuntime(options: {
 
         endpoints.set(server, { url, key: server, directory, name: manifest.name, agentId: request.id })
         options.sync?.sources.register(owner, path.join(root, "sessions.db"))
-        options.credential(url, password)
+        options.credential(url, { id: server, password })
 
         return { status: "ready", localId: id, server }
       } catch (error) {
@@ -682,7 +738,7 @@ export function createDesktopRuntime(options: {
           { origin: input.origin, instance_id: input.instanceId, user_id: input.userId, tenant_id: input.tenantId },
           path.join(root, "sessions.db"),
         )
-        options.credential(url, password)
+        options.credential(url, { id: "rsm-account", password })
         options.changed()
 
         return true

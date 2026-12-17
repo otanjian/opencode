@@ -62,6 +62,22 @@ test("startup auth_token credentials override a persisted same-url server; witho
 test("treats WSL and mismatched-port loopback servers as remote connections", () => {
   const windowsSidecar = "http://127.0.0.1:28894"
 
+  const engine: ServerConnection.Plugin = {
+    type: "plugin",
+    key: "rsm-account",
+    plugin: "rsm",
+    status: { type: "ready", http: { url: "http://127.0.0.1:4097" } },
+    authenticate: () => false,
+    managed: false,
+    sameMachine: true,
+  }
+
+  expect(ServerConnection.local(engine, windowsSidecar)).toBe(true)
+  expect(ServerConnection.local({ ...engine, key: "rsm:agent" }, windowsSidecar)).toBe(true)
+  expect(ServerConnection.local({ ...engine, sameMachine: false }, windowsSidecar)).toBe(false)
+  expect(ServerConnection.local({ ...engine, status: { type: "ready", http: { url: "https://example.test" } } })).toBe(
+    false,
+  )
   expect(
     ServerConnection.local(
       {

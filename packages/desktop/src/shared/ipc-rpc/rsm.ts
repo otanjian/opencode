@@ -303,7 +303,11 @@ export type RsmWorkbench = typeof RsmWorkbench.Type
 
 export const RsmListWorkbench = Rpc.make("RsmListWorkbench", { success: RsmWorkbench })
 
-const catalogStatus = Schema.Literals(["ready", "forbidden", "failed", "unavailable"])
+const catalogStatus = Schema.Literals(["loading", "refreshing", "ready", "forbidden", "failed", "unavailable"])
+
+export const RsmCatalogSection = Schema.Literals(["skills", "tools"])
+
+export type RsmCatalogSection = typeof RsmCatalogSection.Type
 
 export const RsmCatalogTool = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -319,7 +323,7 @@ export const RsmCatalogSkill = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
   source: Schema.Literals(["public_builtin", "shared"]),
-  state: Schema.Literals(["synced", "catalog-only", "disabled", "failed"]),
+  state: Schema.Literals(["syncing", "synced", "catalog-only", "disabled", "failed"]),
 })
 
 export type RsmCatalogSkill = typeof RsmCatalogSkill.Type
@@ -335,7 +339,10 @@ export const RsmAgentCatalog = Schema.Union([
 
 export type RsmAgentCatalog = typeof RsmAgentCatalog.Type
 
-export const RsmGetAgentCatalog = Rpc.make("RsmGetAgentCatalog", { success: RsmAgentCatalog })
+export const RsmGetAgentCatalog = Rpc.make("RsmGetAgentCatalog", {
+  payload: Schema.Struct({ refresh: Schema.optional(RsmCatalogSection) }),
+  success: RsmAgentCatalog,
+})
 
 export const RsmAgentRequest = Schema.Struct({
   origin: Schema.String,

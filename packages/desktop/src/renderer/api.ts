@@ -104,7 +104,8 @@ export const api: ElectronAPI = {
   rsm: {
     agentAction: (request) => invoke("RsmAgentAction", request),
     listWorkbench: () => invoke("RsmListWorkbench"),
-    agentCatalog: () => invoke("RsmGetAgentCatalog"),
+    agentCatalog: (refresh) => invoke("RsmGetAgentCatalog", { refresh }),
+    onCatalogChanged: (callback) => listen("RsmCatalogChanged", (event) => callback(event.section)),
     agentAvatar: (id) => invoke("RsmGetAgentAvatar", { id }),
     status: () => invoke("RsmGetStatus"),
     setServer: (origin) => invoke("RsmSetServer", { origin }),

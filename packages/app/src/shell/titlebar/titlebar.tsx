@@ -6,6 +6,7 @@ import { useDialog } from "@opencode/ui/context/dialog"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Icon } from "@opencode/ui/icon"
 import { Keybind } from "@opencode/ui/keybind"
+import { Logo } from "@opencode/ui/logo"
 import { Tooltip } from "@opencode/ui/tooltip"
 
 import { useLayout } from "@/shell/state/layout"
@@ -165,7 +166,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
 
   const titlebarItems = useTitlebarItems()
   const hideVerticalTitlebar = createMemo(() => !!props.verticalTabs && !windows())
-  const actionInSidebarHeader = () => !windows() && !macTrafficLights() && !linux()
+  const actionInSidebarHeader = () => platform.platform === "web"
 
   command.register(() => [
     {
@@ -1043,11 +1044,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                       <div
                                         data-slot="sidebar-header"
                                         data-has-action={actionInSidebarHeader() || linux() ? "" : undefined}
-                                        class="flex w-full shrink-0 gap-2"
-                                        classList={{
-                                          "items-start pt-2.5 pb-[3px]": actionInSidebarHeader(),
-                                          "mb-0.5 h-12 items-center": !actionInSidebarHeader(),
-                                        }}
+                                        class="flex w-full shrink-0 items-start gap-2 pt-2.5 pb-[3px]"
                                         style={{
                                           "min-height": macVerticalTabs()
                                             ? `${macTrafficLightsTopClearance / zoom()}px`
@@ -1079,6 +1076,9 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         </Show>
                                         <SidebarToggle handoff="out" />
                                       </div>
+                                    </Show>
+                                    <Show when={platform.platform === "desktop"}>
+                                      <Logo class="aspect-[1100/460] w-30 max-w-full shrink-0" />
                                     </Show>
                                     <Show when={!navigationSessions()}>
                                       <div class="flex w-full shrink-0 flex-col gap-[3px]">
