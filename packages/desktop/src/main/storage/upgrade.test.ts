@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -77,8 +77,13 @@ test("preserves committed WAL entries, draft attachments, encrypted settings, te
     [account, "account"],
     [agent, "agent"],
     ["opencode.db", "service"],
-  ])
-    expect(rows(path.join(base, name), "SELECT * FROM session")).toEqual([{ value, synced: 0 }])
+  ]) {
+    // Windows SQLite cannot open the nested agent snapshot directly.
+    const copy = path.join(root, value + ".db")
+    await copyFile(path.join(base, name), copy)
+    expect(rows(copy, "SELECT * FROM session")).toEqual([{ value, synced: 0 }])
+  }
+
   expect(await readdir(path.join(base, path.dirname(agent)))).toEqual(["sessions.db"])
   expect(await readFile(path.join(base, "opencode.settings"), "utf8")).toBe('{"keepServiceRunning":false}')
   await openUpgrade(root, "0.0.3", service)
@@ -105,9 +110,9 @@ test("first manual upgrade protects a pre-journal database before the early wind
   expect(await readdir(dir)).not.toContain(first)
 })
 
-test("rejects damaged or missing data, retaining the failed file and a verified recovery copy", async () => {
-  const root = await profile()
-  const file = path.join(root, account)
+test.each([account, agent])("retains a verified recovery copy and the damaged original for %s", async (name) => {
+  const root = path.join(await profile(), "cn.com.rsmxm.rongdaai")
+  const file = path.join(root, name)
   const db = await sessions(file, "keep")
   db.close()
   const id = await prepareUpgrade(root, "0.0.3")
@@ -115,12 +120,12 @@ test("rejects damaged or missing data, retaining the failed file and a verified 
   await expect(openUpgrade(root, "0.0.4")).rejects.toThrow("Missing original")
   await writeFile(file, "corrupt")
   await expect(openUpgrade(root, "0.0.4")).rejects.toThrow()
-  const failed = await restoreUpgrade(root, id, account)
+  const failed = await restoreUpgrade(root, id, name)
   expect(await readFile(failed, "utf8")).toBe("corrupt")
   await openUpgrade(root, "0.0.4")
   expect(rows(file, "SELECT value FROM session")).toEqual([{ value: "keep" }])
-  await writeFile(path.join(root, backupDirectory, id, account), "damaged backup")
-  await expect(restoreUpgrade(root, id, account)).rejects.toThrow("checksum")
+  await writeFile(path.join(root, backupDirectory, id, name), "damaged backup")
+  await expect(restoreUpgrade(root, id, name)).rejects.toThrow("checksum")
   expect(rows(file, "SELECT value FROM session")).toEqual([{ value: "keep" }])
 })
 

@@ -137,16 +137,20 @@ export async function prepareUpgrade(root: string, version: string, service?: st
 
       if (settings.test(name)) await copyFile(source, dest)
       else {
+        // The snapshot prefix and both enterprise hashes exceed SQLite's Windows path limit.
+        // Validate at a short path, then let the filesystem preserve the original archive layout.
+        const temp = path.join(staging, `${files.length}.db`)
         const db = new DatabaseSync(source)
 
         try {
           db.exec("PRAGMA query_only=ON")
-          await backup(db, dest)
+          await backup(db, temp)
         } finally {
           db.close()
         }
 
-        check(dest)
+        check(temp)
+        await rename(temp, dest)
       }
 
       files.push({ name, sha256: await checksum(dest), origin: digest(source) })
@@ -235,20 +239,24 @@ export async function restoreUpgrade(root: string, id: string, name: string, ser
 
   if ((await checksum(saved)) !== entry.sha256) throw new Error("Backup checksum failed")
 
-  if (!settings.test(name)) check(saved)
-
   const parts = name.split("/").slice(0, -1)
 
   for (const index of parts.keys()) {
     if (!(await exists(path.join(root, ...parts.slice(0, index + 1))))) throw new Error("Missing original identity")
   }
 
-  const stage = dest + ".restore-" + randomUUID()
+  const stage = enterprise.test(name)
+    ? path.join(root, backupDirectory, ".restore-" + randomUUID())
+    : dest + ".restore-" + randomUUID()
+
   const failed = dest + ".failed-" + randomUUID()
   const moved: string[] = []
-  await copyFile(saved, stage)
 
   try {
+    await copyFile(saved, stage)
+
+    if (!settings.test(name)) check(stage)
+
     for (const suffix of settings.test(name) ? [""] : ["", "-wal", "-shm", "-journal"]) {
       if (!(await exists(dest + suffix))) continue
       await rename(dest + suffix, failed + suffix)
