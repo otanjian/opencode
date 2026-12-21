@@ -8,6 +8,9 @@ import type {
   RsmAgentResult,
   RsmCatalogSection,
   RsmSapStatus,
+  RsmSapAction,
+  RsmSapInput,
+  RsmSapResult,
   RsmSapUpdate,
   RsmStatus,
   RsmWorkbench,
@@ -119,8 +122,9 @@ export type ElectronAPI = {
     logout(): Promise<RsmStatus>
     onChanged(cb: (status: RsmStatus) => void): () => void
     sapStatus(): Promise<RsmSapStatus>
-    setSapConfig(update: RsmSapUpdate): Promise<RsmSapStatus>
-    restartSap(): Promise<RsmSapStatus>
+    testSapConnection(scope: string, input: RsmSapInput): Promise<RsmSapResult>
+    setSapConfig(scope: string, update: RsmSapUpdate): Promise<RsmSapStatus>
+    controlSap(scope: string, action: RsmSapAction, gateway?: "abap" | "pyrfc"): Promise<RsmSapStatus>
     onSapChanged(cb: (status: RsmSapStatus) => void): () => void
   }
 }

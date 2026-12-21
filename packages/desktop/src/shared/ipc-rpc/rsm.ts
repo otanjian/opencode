@@ -203,70 +203,97 @@ export type RsmStatus = typeof RsmStatus.Type
 
 export const RsmGetStatus = Rpc.make("RsmGetStatus", { success: RsmStatus })
 
+export const RsmSapIssue = Schema.Literals([
+  "source",
+  "network",
+  "expired",
+  "denied",
+  "platform",
+  "integrity",
+  "storage",
+  "dependency",
+  "port",
+  "gateway",
+  "credentials",
+  "missing",
+])
+
+export type RsmSapIssue = typeof RsmSapIssue.Type
+
+export const RsmSapAction = Schema.Literals([
+  "install",
+  "update",
+  "start",
+  "stop",
+  "restart",
+  "retry",
+  "external",
+  "import",
+  "uninstall",
+])
+
+export type RsmSapAction = typeof RsmSapAction.Type
+
 const rsmSapServerIDs = ["abap", "pyrfc"] as const
 
-const rsmSapServerStates = ["stopped", "starting", "running", "failed", "external"] as const
+const rsmSapServerStates = ["stopped", "starting", "running", "failed", "detected", "external"] as const
 
-/** One local SAP MCP gateway the desktop supervises. `external` means its port is already served by another process. */
+const connection = {
+  gateway: Schema.Literals(rsmSapServerIDs),
+  address: Schema.String,
+  sysnr: Schema.String,
+  client: Schema.String,
+  user: Schema.String,
+  language: Schema.String,
+  verifySSL: Schema.Boolean,
+}
+
+export const RsmSapInput = Schema.Struct({ ...connection, password: Schema.optionalKey(Schema.String) })
+
+export type RsmSapInput = typeof RsmSapInput.Type
+
+export const RsmSapResult = Schema.Literals(["adt", "pyrfc", "failed", "timeout"])
+
+export type RsmSapResult = typeof RsmSapResult.Type
+
+/** Only an explicitly accepted, verified gateway is external. */
 export const RsmSapServer = Schema.Struct({
   id: Schema.Literals(rsmSapServerIDs),
-  url: Schema.String,
   status: Schema.Literals(rsmSapServerStates),
-  detail: Schema.optionalKey(Schema.String),
+  connection: Schema.optionalKey(Schema.Struct({ ...connection, hasPassword: Schema.Boolean })),
+  issue: Schema.optionalKey(RsmSapIssue),
 })
 
 export type RsmSapServer = typeof RsmSapServer.Type
 
-/**
- * The SAP connection and gateway settings every window may know. The SAP password is never part of this: `hasPassword`
- * only reports whether the main process holds one.
- */
+/** Repository paths, gateway endpoints and encrypted credentials stay in the main process. */
 export const RsmSapSettings = Schema.Struct({
   enabled: Schema.Boolean,
-  /** The local `rsmCode` checkout that holds `sap-connect`. */
-  root: Schema.String,
-  /** Whether `root` holds both gateway start scripts. */
   configured: Schema.Boolean,
-  abapPort: Schema.Int,
-  pyrfcPort: Schema.Int,
-  host: Schema.String,
-  port: Schema.Int,
-  sysnr: Schema.String,
-  client: Schema.String,
-  user: Schema.String,
-  hasPassword: Schema.Boolean,
-  https: Schema.Boolean,
-  insecure: Schema.Boolean,
-  language: Schema.String,
-  /** Agent ids or names that receive the SAP MCP tools. */
+  /** Additional exact agent IDs that receive the SAP MCP tools. */
   agents: Schema.Array(Schema.String),
 })
 
 export type RsmSapSettings = typeof RsmSapSettings.Type
 
 export const RsmSapStatus = Schema.Struct({
+  scope: Schema.String,
+  component: Schema.Literals(["none", "managed", "local"]),
+  version: Schema.optionalKey(Schema.String),
+  legacy: Schema.Boolean,
+  restartRequired: Schema.Boolean,
+  operation: Schema.optionalKey(RsmSapAction),
+  issue: Schema.optionalKey(RsmSapIssue),
   settings: RsmSapSettings,
   servers: Schema.Array(RsmSapServer),
 })
 
 export type RsmSapStatus = typeof RsmSapStatus.Type
 
-/** A partial update. An absent field is unchanged; `password: ""` clears the stored one. */
+/** Only the selected connection and the explicit startup preference are editable from a window. */
 export const RsmSapUpdate = Schema.Struct({
+  connection: Schema.optionalKey(RsmSapInput),
   enabled: Schema.optionalKey(Schema.Boolean),
-  root: Schema.optionalKey(Schema.String),
-  abapPort: Schema.optionalKey(Schema.Int),
-  pyrfcPort: Schema.optionalKey(Schema.Int),
-  host: Schema.optionalKey(Schema.String),
-  port: Schema.optionalKey(Schema.Int),
-  sysnr: Schema.optionalKey(Schema.String),
-  client: Schema.optionalKey(Schema.String),
-  user: Schema.optionalKey(Schema.String),
-  password: Schema.optionalKey(Schema.String),
-  https: Schema.optionalKey(Schema.Boolean),
-  insecure: Schema.optionalKey(Schema.Boolean),
-  language: Schema.optionalKey(Schema.String),
-  agents: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 
 export type RsmSapUpdate = typeof RsmSapUpdate.Type
@@ -274,12 +301,26 @@ export type RsmSapUpdate = typeof RsmSapUpdate.Type
 export const RsmGetSapStatus = Rpc.make("RsmGetSapStatus", { success: RsmSapStatus })
 
 export const RsmSetSapConfig = Rpc.make("RsmSetSapConfig", {
-  payload: RsmSapUpdate,
+  payload: { scope: Schema.String, update: RsmSapUpdate },
   success: RsmSapStatus,
   error: RsmError,
 })
 
-export const RsmRestartSap = Rpc.make("RsmRestartSap", { success: RsmSapStatus, error: RsmError })
+export const RsmTestSapConnection = Rpc.make("RsmTestSapConnection", {
+  payload: { scope: Schema.String, input: RsmSapInput },
+  success: RsmSapResult,
+  error: RsmError,
+})
+
+export const RsmControlSap = Rpc.make("RsmControlSap", {
+  payload: {
+    scope: Schema.String,
+    action: RsmSapAction,
+    gateway: Schema.optionalKey(Schema.Literals(rsmSapServerIDs)),
+  },
+  success: RsmSapStatus,
+  error: RsmError,
+})
 
 export const RsmWorkbenchAgent = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -288,6 +329,7 @@ export const RsmWorkbenchAgent = Schema.Struct({
   avatar: Schema.NullOr(Schema.String),
   tags: Schema.Array(Schema.String),
   canChat: Schema.Boolean,
+  sap: Schema.optionalKey(Schema.Boolean),
 })
 
 export const RsmWorkbench = Schema.Union([
@@ -419,5 +461,6 @@ export const RsmRpcs = RpcGroup.make(
   RsmLogout,
   RsmGetSapStatus,
   RsmSetSapConfig,
-  RsmRestartSap,
+  RsmTestSapConnection,
+  RsmControlSap,
 )

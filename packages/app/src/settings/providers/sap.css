@@ -1,0 +1,211 @@
+.sap-extension {
+  container-type: inline-size;
+  font-size: 13px;
+  line-height: var(--line-height-base);
+}
+
+.sap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block: 12px;
+  border-block: 0.5px solid var(--v2-border-border-base);
+}
+
+.sap-title {
+  font-size: 16px;
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-base);
+  color: var(--v2-text-text-base);
+}
+
+.sap-icon,
+.sap-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--v2-state-fg-success);
+  background-color: var(--v2-state-bg-success);
+  border-radius: 8px;
+}
+
+.sap-icon {
+  width: 34px;
+  height: 34px;
+}
+
+.sap-tag {
+  font-size: 11px;
+  line-height: var(--line-height-compact);
+  padding: 2px 8px;
+  max-width: 42%;
+}
+
+.sap-tag[data-active="false"] {
+  color: var(--v2-text-text-muted);
+  background: var(--v2-background-bg-layer-02);
+}
+
+.sap-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
+}
+
+.sap-card {
+  border: 0.5px solid var(--v2-border-border-base);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px;
+  min-width: 0;
+}
+
+.sap-indicator {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+  line-height: var(--line-height-base);
+}
+
+.sap-indicator:not([data-tone="downloading"], [data-tone="progress"])::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  background: var(--sap-dot, currentColor);
+  border-radius: 50%;
+}
+
+.sap-indicator:is([data-tone="ready"], [data-tone="success"]) {
+  color: var(--v2-state-fg-success);
+}
+
+.sap-error,
+.sap-indicator:is([data-tone="failed"], [data-tone="danger"]) {
+  color: var(--v2-state-fg-danger);
+}
+
+.sap-warning,
+.sap-indicator:is([data-tone="partial"], [data-tone="warning"]) {
+  color: var(--v2-state-fg-warning);
+}
+
+.sap-card .sap-indicator:is([data-tone="success"], [data-tone="warning"]) {
+  --sap-dot: var(--v2-state-fg-success);
+  color: var(--v2-text-text-base);
+}
+
+.sap-card .sap-indicator[data-tone="warning"] {
+  --sap-dot: var(--v2-state-fg-warning);
+}
+
+.sap-extension > p {
+  margin-top: 8px;
+}
+
+[data-component="dialog-v2"] [data-slot="dialog-container"].sap-dialog {
+  border-radius: 15px;
+
+  [data-slot="dialog-header"] {
+    align-items: center;
+    padding: 20px 24px 16px;
+  }
+
+  [data-slot="dialog-footer"] {
+    border-top: 0.5px solid var(--v2-border-border-base);
+    margin: 0 24px;
+    padding: 16px 0 20px;
+    flex-wrap: wrap;
+  }
+
+  [data-slot="dialog-body"] {
+    overflow-y: auto;
+  }
+
+  .sap-icon {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+.sap-form {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 24px 18px;
+  gap: 12px;
+  font-size: 13px;
+  line-height: var(--line-height-base);
+}
+
+.sap-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  min-width: 0;
+
+  .sap-wide {
+    grid-column: 1 / -1;
+  }
+
+  label {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 6px;
+    font-weight: var(--font-weight-medium);
+    line-height: var(--line-height-compact);
+  }
+
+  input,
+  select {
+    min-width: 0;
+    width: 100%;
+    border: 0.5px solid var(--v2-border-border-strong);
+    border-radius: 7px;
+    height: 30px;
+    padding: 0 9px;
+    font-weight: var(--font-weight-regular);
+    color: var(--v2-text-text-base);
+    background-color: var(--v2-background-bg-base);
+    line-height: var(--line-height-base);
+
+    &:focus-visible {
+      outline: 2px solid var(--v2-border-border-focus);
+      outline-offset: 1px;
+    }
+
+    &::placeholder {
+      color: var(--v2-text-text-muted);
+    }
+  }
+
+  .sap-password {
+    padding-inline-end: 32px;
+  }
+
+  .sap-eye {
+    position: absolute;
+    inset-inline-end: 3px;
+    bottom: 3px;
+  }
+}
+
+@container (max-width: 380px) {
+  .sap-row {
+    align-items: start;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 420px) {
+  .sap-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

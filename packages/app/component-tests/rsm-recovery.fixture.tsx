@@ -5,7 +5,8 @@ import { PlatformProvider, type Platform } from "@/runtime/platform/platform"
 import type { RsmPermission, RsmSapStatus, RsmStatus } from "@/runtime/platform/rsm"
 import { LanguageProvider, UiI18nBridge } from "@/runtime/i18n/language"
 import { createRsmAccount } from "@/runtime/rsm/account"
-import { SettingsSap } from "@/settings/account/sap"
+import { DialogProvider } from "@opencode/ui/context/dialog"
+import { SapExtension } from "@/settings/providers/sap"
 import { createCatalogSource, ResourceCatalog } from "@/agents-tools/catalog-source"
 
 export function mountRecovery(scenario: "sap" | "failed" | "unavailable" | "loading") {
@@ -40,24 +41,31 @@ export function mountRecovery(scenario: "sap" | "failed" | "unavailable" | "load
   }
 
   const sap: RsmSapStatus = {
+    scope: "lab",
+    component: "managed",
+    legacy: false,
+    restartRequired: false,
     settings: {
       enabled: false,
-      root: "",
-      configured: false,
-      abapPort: 8110,
-      pyrfcPort: 8200,
-      host: "",
-      port: 44300,
-      sysnr: "00",
-      client: "",
-      user: "",
-      hasPassword: false,
-      https: true,
-      insecure: false,
-      language: "EN",
+      configured: true,
       agents: [],
     },
-    servers: [],
+    servers: [
+      {
+        id: "abap",
+        status: "stopped",
+        connection: {
+          gateway: "abap",
+          address: "https://sap.example:44300",
+          sysnr: "00",
+          user: "member",
+          client: "100",
+          language: "EN",
+          verifySSL: true,
+          hasPassword: false,
+        },
+      },
+    ],
   }
 
   const listeners = new Set<(value: RsmStatus) => void>()
@@ -98,14 +106,21 @@ export function mountRecovery(scenario: "sap" | "failed" | "unavailable" | "load
         return () => listeners.delete(listener)
       },
       sapStatus: async () => sap,
-      setSapConfig: async (update) => {
-        setAttempts((previous) => [...previous, update.password ?? "<omitted>"])
+      testSapConnection: async () => "failed",
+      setSapConfig: async (_scope, update) => {
+        setAttempts((previous) => [...previous, update.connection?.password ?? "<omitted>"])
 
         if (attempts().length === 1) throw { code: "sap-invalid" }
 
-        return { ...sap, settings: { ...sap.settings, hasPassword: true } }
+        return {
+          ...sap,
+          servers: sap.servers.map((server) => ({
+            ...server,
+            connection: server.connection && { ...server.connection, hasPassword: true },
+          })),
+        }
       },
-      restartSap: async () => sap,
+      controlSap: async () => sap,
       onSapChanged: () => () => {},
     },
   }
@@ -116,7 +131,9 @@ export function mountRecovery(scenario: "sap" | "failed" | "unavailable" | "load
 
       return (
         <>
-          <SettingsSap account={account} />
+          <DialogProvider>
+            <SapExtension account={account} />
+          </DialogProvider>
           <output data-testid="password-attempts">{JSON.stringify(attempts())}</output>
         </>
       )

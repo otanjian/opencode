@@ -228,11 +228,13 @@ describe("enterprise account broker", () => {
     { endpoint: "authorize", failures: 1, status: 409, expected: "ready", reads: 2 },
     { endpoint: "authorize", failures: 2, status: 409, expected: "changed", reads: 2 },
     { endpoint: "manifest", failures: 1, status: 403, expected: "forbidden", reads: 1 },
+    { endpoint: "authorize", failures: 1, status: 403, expected: "ready", reads: 1 },
   ])("refreshes an install once after $endpoint changes ($failures failures, $status)", async (scenario) => {
     const dir = await mkdtemp(path.join(tmpdir(), "rsm-install-refresh-"))
     const database = openDatabase(path.join(dir, "drafts.sqlite"))
     const installations = createAgentInstallations(database.db)
     const scope = { origin: agent.origin, userId: "user-1", tenantId: "tenant-a" }
+    const id = scenario.endpoint === "authorize" ? "sap-workbench-team" : "sap-assistant-team"
     const digest = (text: string) => "sha256:" + createHash("sha256").update(text).digest("hex")
     const file = { relative_path: "SKILL.md", size: 4, digest: digest("demo") }
 
@@ -253,7 +255,7 @@ describe("enterprise account broker", () => {
       protocol_version: 1,
       instance_id: "instance",
       tenant_id: scope.tenantId,
-      agent_id: "one",
+      agent_id: id,
       manifest_revision: "rev-1",
       name: "Analyst",
       description: "",
@@ -277,7 +279,7 @@ describe("enterprise account broker", () => {
         return json({
           status: "success",
           data: {
-            agent_id: "one",
+            agent_id: id,
             manifest_revision: "rev-1",
             resource_id: skill.resource_id,
             digest: skill.digest,
@@ -292,7 +294,7 @@ describe("enterprise account broker", () => {
           status: "success",
           data: {
             allowed: true,
-            agent_id: "one",
+            agent_id: id,
             manifest_revision: "rev-1",
             intent: { kind: "model" },
             skills: [{ resource_id: skill.resource_id, digest: skill.digest }],
@@ -313,14 +315,31 @@ describe("enterprise account broker", () => {
       changed: () => {},
     })
 
-    const { broker } = brokerOver(agent, redirectTo(agent), undefined, { installations, runtime: native.activate })
+    const linked: string[] = []
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      installations,
+      runtime: native.activate,
+      sap: {
+        connect: () => {},
+        matches: (agentId) => agentId === id,
+        request: async () => new Response(null, { status: 403 }),
+        installFor: (agentId) => {
+          expect(installations.get(scope, agentId)?.manifest).toBeDefined()
+          linked.push(agentId)
+
+          return Promise.reject(new Error("SAP unavailable"))
+        },
+      },
+    })
 
     try {
       broker.login()
       await waitFor(() => broker.status().launchPermissions)
-      expect((await broker.agentAction({ ...scope, id: "one", action: "install" })).status).toBe(scenario.expected)
-      expect(callsTo(agent, "/api/desktop/runtime/agents/one/manifest")).toHaveLength(scenario.reads)
-      expect(Object.keys(installations.list(scope))).toEqual(scenario.expected === "ready" ? ["one"] : [])
+      expect((await broker.agentAction({ ...scope, id, action: "install" })).status).toBe(scenario.expected)
+      expect(callsTo(agent, "/api/desktop/runtime/agents/" + id + "/manifest")).toHaveLength(scenario.reads)
+      expect(Object.keys(installations.list(scope))).toEqual(scenario.expected === "ready" ? [id] : [])
+      expect(linked).toEqual(scenario.expected === "ready" && scenario.status !== 403 ? [id] : [])
     } finally {
       broker.dispose()
       native.dispose()
@@ -446,9 +465,21 @@ describe("enterprise account broker", () => {
       return ready
     }
 
+    const linked: string[] = []
+
     const open = async (db: typeof database.db, activate = runtime) => {
       const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
         runtime: activate,
+        sap: {
+          connect: () => {},
+          matches: (id) => id === "one",
+          request: async () => new Response(null, { status: 403 }),
+          installFor: (id) => {
+            linked.push(id)
+
+            return undefined
+          },
+        },
         invalidate: (id) => invalidated.push(id),
         installations: createAgentInstallations(db),
       })
@@ -494,6 +525,7 @@ describe("enterprise account broker", () => {
     expect(signal.aborted).toBe(true)
     finish.resolve(ready)
     expect(await installing).toEqual({ status: "forbidden" })
+    expect(linked).toEqual([])
     expect(createAgentInstallations(database.db).list(scope)).toEqual({})
     interrupted.dispose()
 
@@ -501,6 +533,7 @@ describe("enterprise account broker", () => {
     expect(await broker.agentAction(launch)).toEqual({ status: "missing" })
     expect(await Promise.all([broker.agentAction(install), broker.agentAction(install)])).toEqual([ready, ready])
     expect(calls).toEqual(["install:one"])
+    expect(linked).toEqual(["one"])
     expect(callTo(agent, "/api/desktop/runtime/agents/one/manifest")?.headers.get("x-tenant-id")).toBe(scope.tenantId)
     broker.logout()
     broker.dispose()
@@ -516,6 +549,7 @@ describe("enterprise account broker", () => {
       expect(login.at(-1)?.body).toMatchObject({ include_usable_skills: true, intent: { kind: "model" } })
       const catalog = await restored.listWorkbench()
       expect(catalog.status === "ready" && catalog.installed).toEqual(["one"])
+      expect(catalog.status === "ready" && catalog.agents.map((item) => item.sap)).toEqual([true, undefined])
       const records = createAgentInstallations(reopened.db)
       expect(records.list({ ...scope, userId: "another" })).toEqual({})
       expect(records.list({ ...scope, tenantId: "another" })).toEqual({})
@@ -535,6 +569,7 @@ describe("enterprise account broker", () => {
       expect(await restored.agentAction(launch)).toEqual(ready)
       expect(downloads()).toBe(beforeLaunch)
       expect(agent.calls).toHaveLength(requests)
+      expect(linked).toEqual(["one"])
       expect(restored.status().installed).toEqual([{ id: "one", name: "Analyst" }])
       manifest.manifest_revision = "rev-2"
       restored.revalidate()
@@ -1023,8 +1058,17 @@ describe("enterprise account broker", () => {
     expect(callsTo(agent, "/auth/context")).toHaveLength(contexts)
   })
 
-  test("reports a restricted session rather than a lost membership when the tenant read is refused", async () => {
-    const { broker } = brokerOver(agent)
+  test("reports a restricted session and releases local SAP access when the tenant read is refused", async () => {
+    const attached: boolean[] = []
+
+    const { broker } = brokerOver(agent, redirectTo(agent), undefined, {
+      sap: {
+        connect: (login) => attached.push(!!login),
+        matches: () => false,
+        installFor: () => undefined,
+        request: async () => new Response(null, { status: 403 }),
+      },
+    })
 
     broker.login()
     await waitFor(() => (broker.status().permission?.status === "verified" ? true : undefined))
@@ -1042,6 +1086,7 @@ describe("enterprise account broker", () => {
     expect(settled.permission?.status === "failed" ? settled.permission.failure.code : undefined).toBe(
       "password-change-required",
     )
+    expect(attached).toEqual([true, false])
     // A restricted session is still a valid session: the tenant list is not re-read as if the membership were gone.
     expect(callsTo(agent, "/auth/me")).toHaveLength(reads + 1)
     expect(settled.tenants.map((tenant) => tenant.id)).toEqual(["tenant-a"])

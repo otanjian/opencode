@@ -35,3 +35,20 @@ export function updateArtifact(version: string, target: string, ext: string) {
 export function updateURL(version: string, target: string, ext: string) {
   return `${releaseRoot}/${version}/${updateArtifact(version, target, ext)}`
 }
+
+// Only the pinned, in-date IP certificate can resolve Chromium's ERR_CERT_AUTHORITY_INVALID.
+export function trustReleaseCertificate(
+  hostname: string,
+  errorCode: number,
+  certificate: { fingerprint: string; validStart: number; validExpiry: number },
+) {
+  const now = Date.now() / 1000
+
+  return (
+    errorCode === -202 &&
+    hostname === new URL(updateRoot).hostname &&
+    certificate.fingerprint === releaseFingerprint &&
+    certificate.validStart <= now &&
+    now < certificate.validExpiry
+  )
+}

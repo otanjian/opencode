@@ -28,21 +28,13 @@ function gatePlatform(initial: RsmStatus, next?: (status: RsmStatus) => RsmStatu
   }
 
   const sapSnapshot = async () => ({
+    scope: "lab",
+    component: "none" as const,
+    legacy: false,
+    restartRequired: false,
     settings: {
       enabled: false,
-      root: "",
       configured: false,
-      abapPort: 8110,
-      pyrfcPort: 8200,
-      host: "",
-      port: 44300,
-      sysnr: "00",
-      client: "",
-      user: "",
-      hasPassword: false,
-      https: true,
-      insecure: false,
-      language: "EN",
       agents: [],
     },
     servers: [],
@@ -79,8 +71,9 @@ function gatePlatform(initial: RsmStatus, next?: (status: RsmStatus) => RsmStatu
         }
       },
       sapStatus: sapSnapshot,
+      testSapConnection: async () => "failed",
       setSapConfig: sapSnapshot,
-      restartSap: sapSnapshot,
+      controlSap: sapSnapshot,
       onSapChanged: () => () => undefined,
     },
   }

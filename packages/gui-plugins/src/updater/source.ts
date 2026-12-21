@@ -1,11 +1,9 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
-import type { Certificate } from "electron"
 import { Option, Schema } from "effect"
 import { verifyRelease } from "@opencode/util/desktop-signature"
 import {
   downloadManifest,
-  releaseFingerprint,
   updateRoot,
   updateURL,
   updateVersion,
@@ -139,22 +137,7 @@ export function selectUpdate(feed: Feed, info: { version: string; files: readonl
   return file
 }
 
-// Only the pinned, in-date IP certificate can resolve Chromium's ERR_CERT_AUTHORITY_INVALID.
-export function trustReleaseCertificate(
-  hostname: string,
-  errorCode: number,
-  certificate: Pick<Certificate, "fingerprint" | "validStart" | "validExpiry">,
-) {
-  const now = Date.now() / 1000
-
-  return (
-    errorCode === -202 &&
-    hostname === new URL(updateRoot).hostname &&
-    certificate.fingerprint === releaseFingerprint &&
-    certificate.validStart <= now &&
-    now < certificate.validExpiry
-  )
-}
+export { trustReleaseCertificate } from "@opencode/util/desktop-update"
 
 // electron-updater follows redirects. Enforce the same boundary on every request in its private session.
 export function allowedRequest(url: string, manifest: string, current: string, next?: string) {

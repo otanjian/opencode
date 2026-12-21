@@ -273,6 +273,7 @@ test("agent startup adds MCP defaults without replacing local extensions or disa
   const reachedLauncher = new Error("Reached the local session launcher")
   const server = { type: "remote", url: "http://127.0.0.1:8200/mcp", codemode: false }
   let url = server.url
+  let available = true
 
   const runtime = createDesktopRuntime({
     root,
@@ -281,7 +282,9 @@ test("agent startup adds MCP defaults without replacing local extensions or disa
     credential: () => {},
     changed: () => {},
     mcp: (manifest) =>
-      manifest.agent_id === "sap-assistant" ? { "sap-pyrfc": { type: "remote", url, codemode: false } } : undefined,
+      available && manifest.agent_id === "sap-assistant"
+        ? { "sap-pyrfc": { type: "remote", url, codemode: false } }
+        : undefined,
   })
 
   try {
@@ -340,6 +343,21 @@ test("agent startup adds MCP defaults without replacing local extensions or disa
       ...local,
       mcp: { servers: { ...local.mcp.servers, "sap-pyrfc": { ...server, url } } },
     })
+
+    available = false
+    await expect(launch()).rejects.toBe(reachedLauncher)
+    expect((await Bun.file(file).json()).mcp).toEqual(local.mcp)
+    available = true
+    await expect(launch()).rejects.toBe(reachedLauncher)
+
+    const custom = {
+      ...local,
+      mcp: { servers: { ...local.mcp.servers, "sap-pyrfc": { ...server, url: "http://localhost:3000/custom" } } },
+    }
+
+    await writeFile(file, JSON.stringify(custom))
+    await expect(launch()).rejects.toBe(reachedLauncher)
+    expect((await Bun.file(file).json()).mcp).toEqual(custom.mcp)
 
     const disabled = { ...local, mcp: { servers: { ...local.mcp.servers, "sap-pyrfc": { enabled: false } } } }
 

@@ -1,38 +1,40 @@
 import { Option, Schema } from "effect"
-import { spawn, type ChildProcess } from "node:child_process"
-import { existsSync } from "node:fs"
-import { connect } from "node:net"
+import { rm } from "node:fs/promises"
 import path from "node:path"
-import type { RsmSapServer, RsmSapSettings, RsmSapStatus, RsmSapUpdate } from "../../shared/ipc-rpc/rsm"
-import type { RuntimeManifest } from "./client"
-import { sapDependencyCommand } from "./sap-command"
+import type {
+  RsmSapAction,
+  RsmSapInput,
+  RsmSapIssue,
+  RsmSapServer,
+  RsmSapSettings,
+  RsmSapStatus,
+  RsmSapUpdate,
+} from "../../shared/ipc-rpc/rsm"
+import type { CatalogScope, RuntimeManifest } from "./client"
+import { keyOf } from "./shared"
+import { describe, parseConnection, SapProfile } from "./sap-connection"
+import { createGateways, localBinaries, testGateway } from "./sap-gateways"
+import { binaries, installSap, managedReady, SapFailure, type sapSource } from "./sap-package"
 
-/** The two gateways in the `rsmCode` checkout, keyed by the MCP server names the binding advertises. */
-export type SapServerID = "abap" | "pyrfc"
+const Connections = Schema.Struct({ abap: Schema.optional(SapProfile), pyrfc: Schema.optional(SapProfile) })
 
-export type SapServerConfig = { readonly type: "remote"; readonly url: string; readonly codemode: false }
-
-type SapConfig = {
-  readonly enabled: boolean
-  readonly root: string
-  readonly abapPort: number
-  readonly pyrfcPort: number
-  readonly host: string
-  readonly port: number
-  readonly sysnr: string
-  readonly client: string
-  readonly user: string
-  readonly https: boolean
-  readonly insecure: boolean
-  readonly language: string
-  readonly agents: readonly string[]
-  readonly password: string
+type Settings = Omit<RsmSapSettings, "configured"> & {
+  root: string
+  abapPort: number
+  pyrfcPort: number
 }
 
-type Stored = Omit<SapConfig, "password"> & { readonly passwordCipher?: string }
+type Stored = Settings &
+  SapProfile & {
+    readonly connections?: typeof Connections.Type
+  }
+
+// Local migrations and the package verifier can seed legacy settings. IPC accepts only a connection or startup choice.
+type Update = RsmSapUpdate & Partial<Settings & Omit<SapProfile, "passwordCipher">> & { password?: string }
 
 // The persisted document is untrusted input: an older build may have written a shape this one no longer recognizes.
 const StoredConfig = Schema.Struct({
+  connections: Schema.optional(Connections),
   enabled: Schema.optional(Schema.Boolean),
   root: Schema.optional(Schema.String),
   abapPort: Schema.optional(Schema.Int),
@@ -51,26 +53,6 @@ const StoredConfig = Schema.Struct({
 
 const decodeStored = Schema.decodeUnknownOption(Schema.fromJsonString(StoredConfig))
 
-type Runtime = {
-  readonly id: SapServerID
-  port: number
-  status: RsmSapServer["status"]
-  detail?: string
-  child?: ChildProcess
-  /** Invalidates the probe loop and exit handler of a previous child. */
-  generation: number
-  tail: string[]
-}
-
-const NAMESPACE = "rsm-sap"
-
-const KEY = "config"
-
-const MAX_TAIL = 12
-
-const DEFAULT_AGENTS = ["sap-assistant", "SAP智能普通助手", "智能普通助手"] as const
-
-/** A configuration the renderer may not save, or a gateway it cannot start. */
 export class SapError extends Error {
   constructor(
     readonly code: "sap-invalid" | "sap-unavailable" | "sap-secure-storage-unavailable",
@@ -80,34 +62,81 @@ export class SapError extends Error {
   }
 }
 
-const isRoot = (root: string) =>
-  existsSync(path.join(root, "sap-connect", "sap-abap", "start.sh")) &&
-  existsSync(path.join(root, "sap-connect", "sap-pyrfc", "start.sh"))
+const namespace = "rsm-sap"
 
-const findRoot = (home: string) => {
-  const candidates = [
-    process.env.OPENCODE_RSM_CODE_ROOT ?? "",
-    path.join(home, "rsmCode"),
-    path.join(home, "Projects", "rsmCode"),
-    path.join(home, "code", "rsmCode"),
-    path.join(home, "Documents", "rsmCode"),
-  ].filter((item) => item.length > 0)
-
-  return candidates.find(isRoot) ?? path.join(home, "rsmCode")
+const defaults: Stored = {
+  enabled: false,
+  root: "",
+  abapPort: 8110,
+  pyrfcPort: 8200,
+  host: "",
+  port: 44300,
+  sysnr: "00",
+  client: "",
+  user: "",
+  https: true,
+  insecure: false,
+  language: "EN",
+  agents: [],
 }
 
-/**
- * The SAP MCP gateways (`sap-abap`, `sap-pyrfc`) from a local `rsmCode` checkout.
- *
- * They start with the desktop, and the agent binding receives their MCP server names so their tools reach the
- * enterprise assistant without being part of the server's tool catalog. Credentials stay in this process; only the
- * encrypted blob is persisted, and the password never leaves it for the renderer.
- */
+const component = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.String.check(Schema.isPattern(/^sap-[a-zA-Z0-9]{6}$/)),
+      version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/)),
+    }),
+  ),
+)
+
+type Account = { session: AbortController; key: string; tenantId: string; source: ReturnType<typeof sapSource> }
+
+type State =
+  | { status: "idle"; issue?: RsmSapIssue }
+  | { status: "busy"; action: RsmSapAction; controller: AbortController; done: Promise<void> }
+  | { status: "disposed" }
+
+function transition(state: State, event: State) {
+  if (state.status === "disposed") return state
+
+  if (state.status === "busy" && event.status === "busy" && event.action !== "stop") return state
+
+  return event
+}
+
+function valid(config: Stored) {
+  return (
+    config.abapPort !== config.pyrfcPort &&
+    [config.abapPort, config.pyrfcPort, config.port].every(
+      (port) => Number.isInteger(port) && port > 0 && port <= 65535,
+    )
+  )
+}
+
+function connection(config: Stored) {
+  return JSON.stringify([
+    config.root,
+    config.abapPort,
+    config.pyrfcPort,
+    config.host,
+    config.port,
+    config.user,
+    config.sysnr,
+    config.client,
+    config.passwordCipher,
+    config.https,
+    config.insecure,
+    config.language,
+    config.connections,
+  ])
+}
+
 export function createSapMcp(options: {
   readonly get: (name: string, key: string) => string | null
   readonly set: (name: string, key: string, value: string) => void
-  readonly flush: () => void
+  readonly flush: () => boolean
   readonly home: string
+  readonly components: string
   readonly onChange?: () => void
   /** The OS keychain, injected so the bridge can be tested without Electron. */
   readonly secret?: {
@@ -118,474 +147,396 @@ export function createSapMcp(options: {
     readonly decrypt: (value: string) => string
   }
 }) {
-  const servers: Record<SapServerID, Runtime> = {
-    abap: { id: "abap", port: 0, status: "stopped", generation: 0, tail: [] },
-    pyrfc: { id: "pyrfc", port: 0, status: "stopped", generation: 0, tail: [] },
+  let state: State = { status: "idle" }
+  let account: Account | undefined
+  let config = defaults
+  let restartRequired = false
+  let closing = Promise.resolve()
+  const gateways = createGateways(notify)
+  const seen = new Set<string>()
+  const read = (key: string) => options.get(namespace, key) ?? ""
+  const selected = () => Option.getOrUndefined(component(read("component")))
+
+  const legacy = () =>
+    account && !read("claimed") && !read(account.key) && Option.getOrUndefined(decodeStored(read("config")))
+
+  function notify() {
+    if (state.status !== "disposed") options.onChange?.()
   }
 
-  let pending: Promise<void> | undefined
-  let disposed = false
+  function persist(key: string, value: string) {
+    const before = read(key)
 
-  function defaults(): Stored {
-    return {
-      enabled: true,
-      root: findRoot(options.home),
-      abapPort: 8110,
-      pyrfcPort: 8200,
-      host: "",
-      port: 44300,
-      sysnr: "00",
-      client: "",
-      user: "",
-      https: true,
-      insecure: false,
-      language: "EN",
-      agents: [...DEFAULT_AGENTS],
+    try {
+      options.set(namespace, key, value)
+
+      if (!options.flush()) throw new SapFailure("storage")
+    } catch {
+      options.set(namespace, key, before)
+      throw new SapFailure("storage")
     }
   }
 
-  function stored(): Stored {
-    const base = defaults()
-    const raw = options.get(NAMESPACE, KEY)
+  function current() {
+    if (config.root)
+      return { component: "local" as const, root: config.root, files: localBinaries(config.root, options.home) }
+    const entry = selected()
 
-    if (!raw) return base
-
-    const value = Option.getOrUndefined(decodeStored(raw))
-
-    if (!value) return base
+    if (!entry) return { component: "none" as const, root: "", files: undefined }
+    const root = path.join(options.components, entry.name)
 
     return {
-      enabled: value.enabled ?? base.enabled,
-      root: value.root ?? base.root,
-      abapPort: value.abapPort ?? base.abapPort,
-      pyrfcPort: value.pyrfcPort ?? base.pyrfcPort,
-      host: value.host ?? base.host,
-      port: value.port ?? base.port,
-      sysnr: value.sysnr ?? base.sysnr,
-      client: value.client ?? base.client,
-      user: value.user ?? base.user,
-      https: value.https ?? base.https,
-      insecure: value.insecure ?? base.insecure,
-      language: value.language ?? base.language,
-      agents: value.agents?.length ? value.agents : base.agents,
-      passwordCipher: value.passwordCipher,
+      component: "managed" as const,
+      version: entry.version,
+      root,
+      files: managedReady(root) ? binaries(root) : undefined,
     }
   }
 
-  function read(): SapConfig {
-    const value = stored()
+  // The shared profile remains the fallback for each gateway until the user edits that connection.
+  const profile = (id: RsmSapServer["id"]): SapProfile => config.connections?.[id] ?? config
 
-    return { ...value, password: decrypt(value.passwordCipher) }
+  function status(): RsmSapStatus {
+    const entry = current()
+
+    return {
+      scope: account?.key ?? "",
+      component: entry.component,
+      ...(entry.component === "managed" && { version: entry.version }),
+      ...(state.status === "busy" && { operation: state.action }),
+      ...(state.status === "idle" && state.issue && { issue: state.issue }),
+      legacy: !!legacy(),
+      restartRequired,
+      settings: { enabled: config.enabled, configured: !!entry.files, agents: config.agents },
+      servers: gateways.view(config).map((server) => ({
+        id: server.id,
+        status: server.status,
+        ...(server.issue && { issue: server.issue }),
+        connection: describe(server.id, profile(server.id)),
+      })),
+    }
   }
 
-  function encrypt(password: string) {
-    if (!password) return undefined
+  function matches(id: string) {
+    return (
+      !!account &&
+      (/^sap-(assistant|workbench)(?:-[^\s/]+)?$/.test(id) ||
+        id === "qirui-sap-assistant" ||
+        config.agents.includes(id))
+    )
+  }
+
+  function servers(manifest: Pick<RuntimeManifest, "tenant_id" | "agent_id">) {
+    if (account?.tenantId !== manifest.tenant_id || !matches(manifest.agent_id)) return
+    const ready = gateways.view(config).filter(gateways.usable)
+
+    if (!ready.length) return
+
+    return Object.fromEntries(
+      ready.map((item) => ["sap-" + item.id, { type: "remote", url: item.url, codemode: false } as const]),
+    )
+  }
+
+  function encrypt(value: string) {
+    if (!value) return
 
     if (!options.secret?.available()) throw new SapError("sap-secure-storage-unavailable")
 
-    return "safe:" + options.secret.encrypt(password)
+    try {
+      return "safe:" + options.secret.encrypt(value)
+    } catch {
+      throw new SapError("sap-secure-storage-unavailable")
+    }
   }
 
-  function decrypt(cipher: string | undefined) {
-    if (!cipher) return ""
+  function password(cipher?: string) {
+    if (!cipher?.startsWith("safe:")) return ""
 
     try {
-      if (cipher.startsWith("safe:")) return options.secret?.available() ? options.secret.decrypt(cipher.slice(5)) : ""
-
-      // Older Base64 records are not secure credentials. Leave them untouched until the user saves a replacement,
-      // but never return their plaintext to a gateway or report them as an available password.
+      if (options.secret?.available()) return options.secret.decrypt(cipher.slice(5))
     } catch {
-      return ""
+      throw new SapFailure("credentials")
     }
 
-    return ""
+    throw new SapFailure("credentials")
   }
 
-  function settings(): RsmSapSettings {
-    const config = read()
+  function check(scope: string) {
+    if (!account || scope !== account.key || state.status === "disposed") throw new SapError("sap-unavailable")
 
-    return {
-      enabled: config.enabled,
-      root: config.root,
-      configured: isRoot(config.root),
-      abapPort: config.abapPort,
-      pyrfcPort: config.pyrfcPort,
-      host: config.host,
-      port: config.port,
-      sysnr: config.sysnr,
-      client: config.client,
-      user: config.user,
-      hasPassword: config.password.length > 0,
-      https: config.https,
-      insecure: config.insecure,
-      language: config.language,
-      agents: [...config.agents],
-    }
+    return account
   }
 
-  function status(): RsmSapStatus {
-    const config = read()
+  function save(scope: string, next: Stored) {
+    if (!valid(next)) throw new SapError("sap-invalid")
+    persist(scope, JSON.stringify(next))
 
-    return { settings: settings(), servers: [server("abap", config), server("pyrfc", config)] }
+    if (connection(config) !== connection(next) && gateways.view(config).some(gateways.usable)) restartRequired = true
+    config = next
   }
 
-  function server(id: SapServerID, config: SapConfig): RsmSapServer {
-    const runtime = servers[id]
+  function target(input: RsmSapInput) {
+    const next = parseConnection(input, profile(input.gateway))
 
-    const base = {
-      id,
-      url: `http://127.0.0.1:${runtime.port || (id === "abap" ? config.abapPort : config.pyrfcPort)}/mcp`,
-      status: runtime.status,
-    }
+    if (!next) throw new SapError("sap-invalid")
 
-    // `optionalKey` rejects an own `undefined`, so an idle gateway omits `detail` instead of carrying it as undefined.
-    return runtime.detail === undefined ? base : { ...base, detail: runtime.detail }
+    return next
   }
 
-  /** The MCP server entries the assistant's `opencode.json` receives; nothing for an unrelated agent. */
-  function serversFor(manifest: RuntimeManifest): Record<string, SapServerConfig> | undefined {
-    const config = read()
+  async function test(input: RsmSapInput, scope: string) {
+    const owner = check(scope)
+    const entry = current()
 
-    if (!config.enabled || !isRoot(config.root) || !appliesTo(config.agents, manifest)) return undefined
+    if (!entry.files || state.status === "busy") throw new SapError("sap-unavailable")
+    const next = target(input)
+    const signal = AbortSignal.any([owner.session.signal, AbortSignal.timeout(12000)])
 
-    return {
-      "sap-abap": {
-        type: "remote",
-        url: `http://127.0.0.1:${servers.abap.port || config.abapPort}/mcp`,
-        codemode: false,
-      },
-      "sap-pyrfc": {
-        type: "remote",
-        url: `http://127.0.0.1:${servers.pyrfc.port || config.pyrfcPort}/mcp`,
-        codemode: false,
-      },
+    try {
+      return await testGateway(input.gateway, next, input.password || password(next.passwordCipher), entry, signal)
+    } catch (error) {
+      if (error instanceof SapFailure && error.issue === "credentials")
+        throw new SapError("sap-secure-storage-unavailable")
+
+      return "failed" as const
     }
   }
 
-  function notify() {
-    if (!disposed) options.onChange?.()
+  async function write(update: Update, scope: string) {
+    check(scope)
+
+    if (state.status === "busy") throw new SapError("sap-unavailable")
+    const root = update.root?.trim() ?? config.root
+
+    if (root && root !== config.root && !localBinaries(root, options.home)) throw new SapError("sap-invalid")
+
+    const input = update.connection
+
+    const next: Stored = input
+      ? {
+          ...config,
+          enabled: update.enabled ?? config.enabled,
+          connections: {
+            ...config.connections,
+            [input.gateway]: {
+              ...target(input),
+              ...(input.password && { passwordCipher: encrypt(input.password) }),
+            },
+          },
+        }
+      : {
+          connections: config.connections,
+          enabled: update.enabled ?? config.enabled,
+          root,
+          abapPort: update.abapPort ?? config.abapPort,
+          pyrfcPort: update.pyrfcPort ?? config.pyrfcPort,
+          host: update.host?.trim() ?? config.host,
+          port: update.port ?? config.port,
+          sysnr: update.sysnr?.trim() ?? config.sysnr,
+          client: update.client?.trim() ?? config.client,
+          user: update.user?.trim() ?? config.user,
+          https: update.https ?? config.https,
+          insecure: update.insecure ?? config.insecure,
+          language: update.language?.trim() ?? config.language,
+          agents: update.agents?.map((item) => item.trim()).filter(Boolean) ?? config.agents,
+          passwordCipher: update.password === undefined ? config.passwordCipher : encrypt(update.password),
+        }
+
+    try {
+      save(scope, next)
+    } catch (error) {
+      if (error instanceof SapError) throw error
+      throw new SapError("sap-unavailable")
+    }
+
+    state = transition(state, { status: "idle" })
+    notify()
+
+    return status()
   }
 
-  function mark(runtime: Runtime, status: Runtime["status"], detail?: string) {
-    runtime.status = status
-    runtime.detail = detail
+  async function prepare(owner: Account, signal: AbortSignal) {
+    const previous = selected()
+    const next = await installSap(options.components, owner.source, signal)
+
+    try {
+      signal.throwIfAborted()
+      persist("component", JSON.stringify(next))
+    } catch (error) {
+      await rm(path.join(options.components, next.name), { recursive: true, force: true })
+      throw error
+    }
+
+    if (previous) await rm(path.join(options.components, previous.name), { recursive: true, force: true })
     notify()
   }
 
-  function append(runtime: Runtime, chunk: Buffer) {
-    const lines = chunk
-      .toString("utf8")
-      .split(/\r?\n/)
-      .filter((line) => line.trim().length > 0)
+  async function run(owner: Account, action: RsmSapAction, signal: AbortSignal, id?: RsmSapServer["id"]) {
+    await closing
+    signal.throwIfAborted()
 
-    runtime.tail = [...runtime.tail, ...lines].slice(-MAX_TAIL)
+    if (action === "stop" || action === "restart" || action === "uninstall") {
+      await gateways.stop(action === "uninstall" ? undefined : id)
+      signal.throwIfAborted()
 
-    // `start.sh` prints its effective URL before exec, so a `.env` that overrides MCP_PORT is still reflected here.
-    for (const line of lines) {
-      const match = /https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)/.exec(line)
+      if (!gateways.view(config).some(gateways.usable)) restartRequired = false
 
-      if (match && Number(match[1]) > 0) runtime.port = Number(match[1])
-    }
-  }
-
-  function environment(config: SapConfig, port: number): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      MCP_HOST: "127.0.0.1",
-      MCP_PORT: String(port),
-      MCP_PATH: "/mcp",
-      MCP_TRANSPORT: "streamable-http",
-      MAX_CONNECTIONS: "20",
-      IDLE_TTL_MS: "1800000",
-      DATAZOO_DISABLE_TELEMETRY: "1",
-      NO_PROXY: process.env.NO_PROXY ?? "localhost,127.0.0.1,::1",
-      no_proxy: process.env.no_proxy ?? "localhost,127.0.0.1,::1",
-      SAP_HOST: config.host,
-      SAP_ASHOST: config.host,
-      SAP_PORT: String(config.port),
-      SAP_SYSNR: config.sysnr,
-      SAP_URL: config.host ? `${config.https ? "https" : "http"}://${config.host}:${config.port}` : "",
-      SAP_CLIENT: config.client,
-      SAP_USER: config.user,
-      SAP_PASSWORD: config.password,
-      SAP_HTTPS: config.https ? "1" : "0",
-      SAP_INSECURE: config.insecure ? "1" : "0",
-      // `sap-abap` reads SAP_INSECURE; `sap-pyrfc` reads the inverse SAP_TLS_VERIFY. Set both so one setting governs both.
-      SAP_TLS_VERIFY: config.insecure ? "false" : "true",
-      SAP_LANGUAGE: config.language,
-      SAP_BACKEND: "auto",
+      if (action === "stop") return
     }
 
-    return env
-  }
+    if (action === "uninstall") {
+      const entry = selected()
+      const local = !!config.root
+      save(owner.key, { ...config, enabled: false, root: "" })
 
-  function commandFor(id: SapServerID, directory: string) {
-    if (process.platform !== "win32") return { file: "bash", args: [path.join(directory, "start.sh")] }
-
-    if (id === "abap") return { file: "node", args: [path.join(directory, "src", "index.mjs")] }
-
-    const venv = path.join(directory, ".venv", "Scripts", "python.exe")
-
-    return { file: existsSync(venv) ? venv : "python", args: ["-m", "sap_pyrfc_mcp"] }
-  }
-
-  function probe(port: number) {
-    return new Promise<boolean>((resolve) => {
-      const socket = connect({ host: "127.0.0.1", port })
-
-      const done = (listening: boolean) => {
-        socket.destroy()
-        resolve(listening)
+      if (!local && entry) {
+        await rm(path.join(options.components, entry.name), { recursive: true, force: true })
+        persist("component", "")
       }
 
-      socket.setTimeout(400, () => done(false))
-      socket.once("connect", () => done(true))
-      socket.once("error", () => done(false))
-    })
+      return
+    }
+
+    if (action === "import") {
+      const old = legacy()
+
+      if (!old) throw new SapFailure("missing")
+      save(owner.key, { ...defaults, ...old, enabled: false })
+      persist("claimed", owner.key)
+
+      if (config.root && !current().files) throw new SapFailure("dependency")
+
+      return
+    }
+
+    if (action === "update" && (config.root || gateways.view(config).some(gateways.usable)))
+      throw new SapFailure("dependency")
+
+    if (action === "update" || (!current().files && (action === "retry" || action === "install"))) {
+      await prepare(owner, signal)
+      signal.throwIfAborted()
+
+      // A missing legacy checkout must not block installation. Switch only after the managed files are verified.
+      if (config.root) save(owner.key, { ...config, root: "" })
+    }
+
+    const entry = current()
+
+    if (!entry.files) throw new SapFailure(entry.component === "none" ? "missing" : "dependency")
+
+    if (action === "install" || action === "update") return
+
+    if (!valid(config)) throw new SapFailure("port")
+    const available = gateways.view(config).filter((item) => !id || item.id === id)
+
+    if (available.every(gateways.usable)) return
+    // Only a new child needs credentials. External listeners never touch the keychain.
+    const secrets = new Map<string, string>()
+    await gateways.start(
+      {
+        root: entry.root,
+        abapPort: config.abapPort,
+        pyrfcPort: config.pyrfcPort,
+        credentials(id) {
+          const item = profile(id)
+          const cipher = item.passwordCipher ?? ""
+          const value = secrets.get(cipher) ?? password(cipher)
+          secrets.set(cipher, value)
+
+          return { profile: item, password: value }
+        },
+      },
+      entry.files,
+      entry.component === "managed",
+      signal,
+      action === "external",
+      id,
+    )
   }
 
-  async function waitFor(runtime: Runtime, generation: number, directory: string) {
-    for (;;) {
-      if (generation !== runtime.generation || disposed) return
+  async function control(action: RsmSapAction, scope: string, id?: RsmSapServer["id"]): Promise<RsmSapStatus> {
+    const owner = check(scope)
 
-      if (await probe(runtime.port)) {
-        if (generation !== runtime.generation || disposed) return
+    if (state.status === "busy") {
+      const active = state
 
-        const env = existsSync(path.join(directory, ".env"))
-        mark(runtime, "running", env ? ".env in this checkout overrides desktop settings." : undefined)
+      if (action === "stop") {
+        active.controller.abort()
+        closing = Promise.all([closing, gateways.stop(), active.done]).then(() => undefined)
+      } else {
+        await active.done
 
-        return
+        if (
+          owner === account &&
+          !active.controller.signal.aborted &&
+          action === "retry" &&
+          (active.action === "install" || active.action === "update") &&
+          current().files
+        )
+          return control("retry", scope)
+
+        return status()
       }
-
-      // A first start installs Python or npm dependencies, so the wait has no deadline: the status stays `starting`
-      // until the port answers or the child exits, whichever the gateway reports honestly.
-      await new Promise((resolve) => setTimeout(resolve, 500))
-    }
-  }
-
-  async function stopOne(runtime: Runtime) {
-    runtime.generation += 1
-    const child = runtime.child
-    runtime.child = undefined
-
-    if (child) {
-      const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
-      child.kill("SIGTERM")
-      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))])
-
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
     }
 
-    if (!disposed) mark(runtime, "stopped")
-  }
+    const controller = new AbortController()
 
-  /**
-   * `sap-pyrfc` bootstraps its own virtualenv from `start.sh`, but the Node gateway expects an installed tree. Install
-   * it once the first time the checkout is used, so starting the desktop is enough.
-   */
-  function installAbap(runtime: Runtime, directory: string, generation: number) {
-    if (existsSync(path.join(directory, "node_modules", "@modelcontextprotocol"))) return Promise.resolve(true)
+    const done = run(owner, action, controller.signal, id).then(
+      () => finish(),
+      (error) => finish(error instanceof SapFailure ? error.issue : "storage"),
+    )
 
-    mark(runtime, "starting", "Installing the sap-abap dependencies.")
-
-    return new Promise<boolean>((resolve) => {
-      const command = sapDependencyCommand({ platform: process.platform, systemRoot: process.env.SystemRoot })
-
-      const child = spawn(command.file, command.args, {
-        cwd: directory,
-        env: process.env,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      })
-
-      runtime.child = child
-      child.stdout?.on("data", (chunk: Buffer) => append(runtime, chunk))
-      child.stderr?.on("data", (chunk: Buffer) => append(runtime, chunk))
-
-      const settle = (ok: boolean) => {
-        if (runtime.child === child) runtime.child = undefined
-
-        if (generation === runtime.generation) resolve(ok)
-        else resolve(false)
-      }
-
-      child.once("error", () => settle(false))
-      child.once("exit", (code) => settle(code === 0))
-    })
-  }
-
-  async function startOne(id: SapServerID, config: SapConfig) {
-    const runtime = servers[id]
-    const port = id === "abap" ? config.abapPort : config.pyrfcPort
-
-    await stopOne(runtime)
-
-    if (!config.enabled) return mark(runtime, "stopped", "SAP integration is off.")
-
-    if (!isRoot(config.root)) return mark(runtime, "failed", "Set the rsmCode checkout in Settings > Account.")
-
-    const directory = path.join(config.root, "sap-connect", id === "abap" ? "sap-abap" : "sap-pyrfc")
-
-    runtime.port = port
-
-    if (await probe(port)) return mark(runtime, "external", `Port ${port} is already serving an MCP gateway.`)
-
-    const generation = runtime.generation
-
-    if (id === "abap" && !(await installAbap(runtime, directory, generation))) {
-      if (generation !== runtime.generation) return
-
-      return mark(runtime, "failed", `Installing sap-abap failed. Run npm install in ${directory}.`)
+    function finish(issue?: RsmSapIssue) {
+      if (state.status !== "busy" || state.controller !== controller) return
+      state = transition(state, { status: "idle", issue })
+      notify()
     }
 
-    if (generation !== runtime.generation) return
+    state = transition(state, { status: "busy", action, controller, done })
+    notify()
+    await done
 
-    const { file, args } = commandFor(id, directory)
-
-    const child = spawn(file, args, {
-      cwd: directory,
-      env: environment(config, port),
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    })
-
-    runtime.child = child
-    mark(runtime, "starting", `Starting on port ${port}.`)
-    child.stdout?.on("data", (chunk: Buffer) => append(runtime, chunk))
-    child.stderr?.on("data", (chunk: Buffer) => append(runtime, chunk))
-
-    child.once("error", (error) => {
-      if (generation !== runtime.generation) return
-
-      runtime.child = undefined
-      mark(runtime, "failed", error.message)
-    })
-
-    child.once("exit", (code, signal) => {
-      if (generation !== runtime.generation) return
-
-      runtime.child = undefined
-      const tail = runtime.tail.at(-1)
-
-      mark(
-        runtime,
-        code === 0 ? "stopped" : "failed",
-        tail ? `${signal ?? `exit ${code}`}: ${tail}` : (signal ?? `exit ${code}`),
-      )
-    })
-
-    void waitFor(runtime, generation, directory)
+    return status()
   }
 
-  async function runStart() {
-    if (disposed) return
-    const config = read()
+  function connect(next?: { scope: CatalogScope; source: Account["source"] }) {
+    if (state.status === "disposed") return
+    const key = next && keyOf([next.scope.origin, next.scope.userId, next.scope.tenantId])
 
-    await Promise.all([startOne("abap", config), startOne("pyrfc", config)])
-  }
+    if (key && key === account?.key) return
 
-  /** Coalesces the initial start; a second call while it runs joins the same work. */
-  function start() {
-    if (pending) return pending
+    if (state.status === "busy") state.controller.abort()
+    state = transition(state, { status: "idle" })
+    account?.session.abort()
+    account =
+      next && key
+        ? { session: new AbortController(), key, tenantId: next.scope.tenantId, source: next.source }
+        : undefined
+    config = key ? { ...defaults, ...Option.getOrUndefined(decodeStored(read(key))) } : defaults
+    restartRequired = false
+    closing = Promise.all([closing, gateways.stop()]).then(() => undefined)
 
-    const run = runStart().finally(() => {
-      if (pending === run) pending = undefined
-    })
+    if (!key || seen.has(key)) return
+    seen.add(key)
 
-    pending = run
-
-    return run
-  }
-
-  /** Always starts a new round, so a saved configuration takes effect even while an earlier round runs. */
-  function restart() {
-    const run = runStart().finally(() => {
-      if (pending === run) pending = undefined
-    })
-
-    pending = run
-
-    return run.then(() => status())
-  }
-
-  async function stop() {
-    await Promise.all([stopOne(servers.abap), stopOne(servers.pyrfc)])
-  }
-
-  function validate(root: string) {
-    if (root.length > 0 && !isRoot(root))
-      throw new SapError(
-        "sap-invalid",
-        "The rsmCode checkout must contain sap-connect/sap-abap and sap-connect/sap-pyrfc.",
-      )
-  }
-
-  function port(value: number | undefined, fallback: number): number {
-    if (value === undefined) return fallback
-
-    if (!Number.isInteger(value) || value < 1 || value > 65535)
-      throw new SapError("sap-invalid", "Ports must be 1..65535.")
-
-    return value
-  }
-
-  async function write(update: RsmSapUpdate, control: { readonly restart?: boolean } = {}) {
-    const previous = read()
-    const root = update.root?.trim() ?? previous.root
-
-    if (update.root !== undefined && (update.enabled ?? previous.enabled)) validate(root)
-
-    const agents = update.agents?.map((item) => item.trim()).filter((item) => item.length > 0) ?? previous.agents
-
-    const next: Stored = {
-      enabled: update.enabled ?? previous.enabled,
-      root,
-      abapPort: port(update.abapPort, previous.abapPort),
-      pyrfcPort: port(update.pyrfcPort, previous.pyrfcPort),
-      host: update.host?.trim() ?? previous.host,
-      port: port(update.port, previous.port),
-      sysnr: update.sysnr?.trim() ?? previous.sysnr,
-      client: update.client?.trim() ?? previous.client,
-      user: update.user?.trim() ?? previous.user,
-      https: update.https ?? previous.https,
-      insecure: update.insecure ?? previous.insecure,
-      language: update.language?.trim() ?? previous.language,
-      agents: agents.length > 0 ? agents : [...DEFAULT_AGENTS],
-      // An absent password keeps the stored one; an empty string clears it.
-      passwordCipher: update.password === undefined ? stored().passwordCipher : encrypt(update.password),
-    }
-
-    options.set(NAMESPACE, KEY, JSON.stringify(next))
-    options.flush()
-
-    if (control.restart === false) return status()
-
-    return restart()
+    if (config.enabled) void control("start", key)
   }
 
   return {
     status,
-    servers: serversFor,
-    start,
-    restart,
+    servers,
+    matches,
     write,
+    test,
+    control,
+    connect,
+    installFor: (id: string) => (account && matches(id) ? control("retry", account.key) : undefined),
     dispose: () => {
-      disposed = true
-      void stop()
+      connect()
+      state = transition(state, { status: "disposed" })
+
+      return closing
     },
   }
 }
 
 export type SapMcp = ReturnType<typeof createSapMcp>
-
-/** An agent id or display name matches when it contains a configured needle, ignoring case, spaces and separators. */
-function appliesTo(agents: readonly string[], manifest: RuntimeManifest) {
-  const normalize = (value: string) => value.toLowerCase().replace(/[\s_\-.:/]+/g, "")
-  const candidates = [manifest.agent_id, manifest.name].map(normalize)
-
-  return agents.some((agent) => {
-    const needle = normalize(agent)
-
-    return needle.length > 0 && candidates.some((candidate) => candidate.includes(needle))
-  })
-}

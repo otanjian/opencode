@@ -1,5 +1,7 @@
 import type { RsmIntent, RsmToolCall, RsmToolReply } from "@opencode/schema/rsm-runtime"
 import type { RsmModel } from "@opencode/schema/rsm-model"
+import type { SapMcp } from "./sap"
+import { sapSource, type SapFetch } from "./sap-package"
 import type { createChatSync } from "./sync"
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import * as http from "node:http"
@@ -46,6 +48,7 @@ import type { createAgentInstallations } from "./installations"
 import { callbackPage } from "./callback-page"
 
 export type RsmBrokerOptions = {
+  readonly sap?: Pick<SapMcp, "connect" | "matches" | "installFor"> & { request: SapFetch }
   readonly chatSync?: ReturnType<typeof createChatSync>
   /** The runtime acknowledges only durable activations and revalidates a binding on launch. */
   readonly runtime?: (
@@ -187,6 +190,13 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       resourceScope = new AbortController()
       catalog = undefined
 
+      if (
+        identityChanged ||
+        (next.state.status === "signed-in" &&
+          (next.state.permission.status === "failed" || next.state.permission.status === "unavailable"))
+      )
+        options.sap?.connect()
+
       if (identityChanged || next.state.status !== "signed-in" || next.state.permission.status !== "verified")
         options.account?.stop()
     }
@@ -207,6 +217,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       access = AgentAccess.transition(access, { type: "load", attempt: state.attempt })
       const signal = resourceScope.signal
       const scope = { origin, tenantId: event.tenantId, userId: state.account.userId }
+      options.sap?.connect({ scope, source: sapSource(origin, state.token, options.sap.request) })
       void loadResources(scope, state.attempt, state.token, signal)
         .catch((): RsmAgentCatalog => ({ status: "failed" }))
         .then((result) => {
@@ -701,7 +712,13 @@ export function createRsmBroker(options: RsmBrokerOptions) {
       options.installations.save(input, resource.manifest)
       publish()
 
-      if (input.action === "install") return saved
+      if (input.action === "install") {
+        // Only this explicit action has both a saved definition and the final execution grant.
+        if (AgentAccess.allows(access, resource.manifest, { kind: "model" }) && options.sap?.matches(input.id))
+          void options.sap.installFor(input.id)?.catch(() => undefined)
+
+        return saved
+      }
     }
 
     const result = await run(input)
@@ -769,6 +786,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
 
       return {
         ...result,
+        agents: result.agents.map((agent) => (options.sap?.matches(agent.id) ? { ...agent, sap: true } : agent)),
         installed: result.agents.filter((agent) => Object.hasOwn(installed, agent.id)).map((agent) => agent.id),
       }
     },
@@ -849,6 +867,7 @@ export function createRsmBroker(options: RsmBrokerOptions) {
     },
 
     dispose() {
+      options.sap?.connect()
       options.chatSync?.stop()
       options.account?.stop()
       agentScope.abort()

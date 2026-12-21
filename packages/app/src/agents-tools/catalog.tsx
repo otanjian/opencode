@@ -1,3 +1,4 @@
+import { SapAssistant } from "./sap-assistant"
 import { Avatar } from "@opencode/ui/avatar"
 import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
@@ -48,6 +49,7 @@ export function AgentCatalog(props: { openDraft: OpenAgentDraft; source: Catalog
           <Show when={platform.rsm}>
             {(rsm) => (
               <AccountCatalog
+                account={account}
                 rsm={rsm()}
                 scope={identity}
                 openDraft={props.openDraft}
@@ -62,6 +64,7 @@ export function AgentCatalog(props: { openDraft: OpenAgentDraft; source: Catalog
 }
 
 function AccountCatalog(props: {
+  account: CatalogSource["account"]
   rsm: RsmPlatform
   scope: Scope
   openDraft: OpenAgentDraft
@@ -69,7 +72,10 @@ function AccountCatalog(props: {
 }) {
   const language = useLanguage()
 
-  const [directory, { refetch }] = createResource(async (): Promise<RsmWorkbench> => {
+  // A changed list of exact assistant IDs affects the notice shown before installation.
+  const bindings = createMemo(() => JSON.stringify(props.account.sap()?.settings.agents ?? []))
+
+  const [directory, { refetch }] = createResource(bindings, async (): Promise<RsmWorkbench> => {
     return Promise.try(() => props.rsm.listWorkbench()).catch(() => ({ status: "failed" }))
   })
 
@@ -121,6 +127,7 @@ type Filter = (typeof filters)[number]
 function CatalogCards(props: {
   agents: readonly RsmWorkbenchAgent[]
   installed: readonly string[]
+  account: CatalogSource["account"]
   rsm: RsmPlatform
   scope: Scope
   openDraft: OpenAgentDraft
@@ -282,6 +289,13 @@ function CatalogCards(props: {
                       </span>
                     </Show>
                   </div>
+                  <Show when={agent.sap}>
+                    <SapAssistant
+                      account={props.account}
+                      installed={card().installed && !card().reinstall}
+                      allowed={permission() === "ready"}
+                    />
+                  </Show>
                   <div class="agent-card-footer">
                     <span class="agent-card-status" data-installed={card().installed}>
                       <Show when={card().installed}>

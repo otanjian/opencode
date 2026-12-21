@@ -44,8 +44,9 @@ export const rsmHandlers = RsmRpcs.toLayer(
       RsmRefreshModel: () => run(() => rsm.refreshModel()),
       RsmLogout: () => run(() => rsm.logout()),
       RsmGetSapStatus: () => Effect.sync(() => rsm.sap.status()),
-      RsmSetSapConfig: (update) => runPromise(() => rsm.sap.write(update)),
-      RsmRestartSap: () => runPromise(() => rsm.sap.restart()),
+      RsmTestSapConnection: ({ scope, input }) => runPromise(() => rsm.sap.test(input, scope)),
+      RsmSetSapConfig: ({ scope, update }) => runPromise(() => rsm.sap.write(update, scope)),
+      RsmControlSap: ({ scope, action, gateway }) => runPromise(() => rsm.sap.control(action, scope, gateway)),
     })
   }),
 )

@@ -344,6 +344,7 @@ function RootSettings() {
             </SettingsPanel>
             <SettingsPanel value="extensions">
               <SettingsExtensions
+                account={account}
                 directory={activeDirectory()}
                 subtab={surface.view().subtab}
                 headerAction={<SettingsServerSwitcher />}

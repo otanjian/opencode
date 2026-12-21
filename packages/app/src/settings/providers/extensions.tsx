@@ -28,6 +28,8 @@ import { mcpRowView } from "@/providers/connect/mcp-machine"
 import { DialogMcp } from "@/providers/connect/mcp-dialog"
 import { ExtensionPlugins } from "@/runtime/plugin/extension-plugins"
 import { usePlatform } from "@/runtime/platform/platform"
+import type { RsmAccountStore } from "@/runtime/rsm/account"
+import { SapExtension } from "./sap"
 import { SettingsList } from "@/settings/list"
 import { createExtensionLoad, ExtensionLoadFailed } from "@/settings/extension-load"
 import type { SettingsView } from "@/settings/surface"
@@ -51,6 +53,7 @@ const statusLabels = {
 } as const
 
 export const SettingsExtensions: Component<{
+  account: RsmAccountStore
   directory?: string
   subtab?: SettingsView["subtab"]
   onSubtab: (value: SettingsView["subtab"]) => void
@@ -219,13 +222,16 @@ export const SettingsExtensions: Component<{
                 <span class="settings-extension-heading text-13-medium">
                   {language.t("settings.extensions.availableAll")}
                 </span>
-                <span
-                  class="text-13-regular text-v2-text-text-muted"
-                  title={language.t("settings.extensions.manageConfig")}
-                >
-                  {language.t("settings.providers.tag.config")}
-                </span>
+                <Show when={mcps().length > 0}>
+                  <span
+                    class="text-13-regular text-v2-text-text-muted"
+                    title={language.t("settings.extensions.manageConfig")}
+                  >
+                    {language.t("settings.providers.tag.config")}
+                  </span>
+                </Show>
               </div>
+              <SapExtension account={props.account} />
               <SettingsList variant="catalog">
                 <For each={mcps()}>
                   {(item) => {

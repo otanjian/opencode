@@ -94,6 +94,8 @@ test.each([
   const runtime = createDesktopRuntime({
     root,
     home: root,
+    // A live local SAP gateway must not replace or relax a server tool's manifest requirements.
+    mcp: () => ({ "sap-pyrfc": { type: "remote", url: "http://127.0.0.1:8200/mcp", codemode: false } }),
     command: async () => {
       throw reachedLauncher
     },

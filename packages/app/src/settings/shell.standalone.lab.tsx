@@ -1,6 +1,6 @@
 import type { UsageLimitsInfo } from "@opencode/client/promise"
 import { createMemoryHistory, MemoryRouter, Route } from "@solidjs/router"
-import { DialogLabRuntime, LAB_LOCKED_SERVER, LAB_SERVER } from "@/lab/dialog-runtime"
+import { createLabFetch, DialogLabRuntime, LAB_LOCKED_SERVER, LAB_SERVER } from "@/lab/dialog-runtime"
 import type { Platform } from "@/runtime/platform/platform"
 import type { RsmSapStatus, RsmStatus } from "@/runtime/platform/rsm"
 import { ServerConnection } from "@/runtime/server/registry"
@@ -124,35 +124,39 @@ const memberAccount = {
 }
 
 /** The enterprise account as a lab Platform, so the account page renders without the desktop main process. */
-const sapSnapshot = async (): Promise<RsmSapStatus> => ({
+const sapSnapshot = (): RsmSapStatus => ({
+  scope: "lab",
+  component: "none",
+  legacy: false,
+  restartRequired: false,
   settings: {
-    enabled: true,
-    root: "/Users/you/rsmCode",
-    configured: true,
-    abapPort: 8110,
-    pyrfcPort: 8200,
-    host: "",
-    port: 44300,
-    sysnr: "00",
-    client: "",
-    user: "",
-    hasPassword: false,
-    https: true,
-    insecure: false,
-    language: "EN",
+    enabled: false,
+    configured: false,
     agents: ["sap-assistant"],
   },
-  servers: [
-    { id: "abap", url: "http://127.0.0.1:8110/mcp", status: "running" },
-    { id: "pyrfc", url: "http://127.0.0.1:8200/mcp", status: "external", detail: "Port 8200 is already serving." },
-  ],
+  servers: (["abap", "pyrfc"] as const).map((id) => ({
+    id,
+    status: "stopped",
+    connection: {
+      gateway: id,
+      address: "",
+      sysnr: "00",
+      user: "",
+      client: "",
+      language: "EN",
+      verifySSL: true,
+      hasPassword: false,
+    },
+  })),
 })
 
 function accountPlatform(status: RsmStatus): Platform {
   const respond = async () => status
+  let sap = sapSnapshot()
 
   return {
     platform: "web",
+    fetch: createLabFetch(),
     openExternal: () => undefined,
     restart: async () => undefined,
     notify: async () => undefined,
@@ -175,12 +179,46 @@ function accountPlatform(status: RsmStatus): Platform {
       refreshModel: respond,
       logout: respond,
       onChanged: () => () => undefined,
-      sapStatus: sapSnapshot,
-      setSapConfig: sapSnapshot,
-      restartSap: sapSnapshot,
+      sapStatus: async () => sap,
+      testSapConnection: async (_scope, input) => (input.password === "wrong" ? "failed" : "adt"),
+      setSapConfig: async (_scope, update) => {
+        const input = update.connection
+        sap = {
+          ...sap,
+          settings: { ...sap.settings, enabled: update.enabled ?? sap.settings.enabled },
+          restartRequired: sap.restartRequired || (!!input && sap.servers.some((item) => item.status === "running")),
+          servers: sap.servers.map((item) => {
+            if (!input || item.id !== input.gateway) return item
+            const { password, ...fields } = input
+
+            return { ...item, connection: { ...fields, hasPassword: !!password || !!item.connection?.hasPassword } }
+          }),
+        }
+
+        return sap
+      },
+      controlSap: async (_scope, action) => {
+        const installed = action !== "uninstall"
+        sap = {
+          ...sap,
+          component: installed ? "managed" : "none",
+          settings: { ...sap.settings, configured: installed },
+          restartRequired: false,
+          servers: sap.servers.map((item) => ({
+            ...item,
+            status: action === "start" || action === "restart" ? "running" : "stopped",
+          })),
+        }
+
+        return sap
+      },
       onSapChanged: () => () => undefined,
     },
   }
+}
+
+export const SapExtensions = {
+  render: () => <SettingsLab tab="extensions" subtab="mcps" platform={accountPlatform(accountStatus({}))} />,
 }
 
 const accountStatus = (overrides: Partial<RsmStatus>): RsmStatus => ({
@@ -203,7 +241,9 @@ export const EnterpriseAccountSignedOut = {
   render: () => (
     <SettingsLab
       tab="account"
-      platform={accountPlatform(accountStatus({ phase: "signed-out", account: null, tenants: [], tenantId: null, permission: null }))}
+      platform={accountPlatform(
+        accountStatus({ phase: "signed-out", account: null, tenants: [], tenantId: null, permission: null }),
+      )}
     />
   ),
 }

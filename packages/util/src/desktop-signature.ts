@@ -27,3 +27,14 @@ export function verifyRelease(manifest: Manifest) {
   )
     throw new Error("Invalid RDAI update signature")
 }
+
+type SapBuild = { version: string; target: string; size: number; sha512: string }
+
+// Keep the signing domain separate from the desktop application feed.
+export function sapPayload(build: SapBuild) {
+  return Buffer.from(JSON.stringify(["RDAI sap-mcp v1", build.version, build.target, build.size, build.sha512]))
+}
+
+export function verifySapBuild(build: SapBuild & { signature: string }) {
+  return verify(null, sapPayload(build), { key, type: "spki", format: "der" }, Buffer.from(build.signature, "base64"))
+}
