@@ -1,7 +1,15 @@
 import { Option, Schema } from "effect"
 import { createSignal, onCleanup, onMount } from "solid-js"
 import { usePlatform } from "@/runtime/platform/platform"
-import type { RsmFailure, RsmModelFailure, RsmSapStatus, RsmSapUpdate, RsmStatus } from "@/runtime/platform/rsm"
+import type {
+  RsmFailure,
+  RsmModelFailure,
+  RsmSapAction,
+  RsmSapInput,
+  RsmSapStatus,
+  RsmSapUpdate,
+  RsmStatus,
+} from "@/runtime/platform/rsm"
 
 /**
  * The account view's state: the last snapshot the main process published, and the calls that change it.
@@ -21,6 +29,7 @@ export function createRsmAccount() {
 
     let live = true
     let receivedSnapshot = false
+    let receivedSap = false
 
     const stop = rsm.onChanged((next) => {
       receivedSnapshot = true
@@ -29,6 +38,10 @@ export function createRsmAccount() {
     })
 
     const stopSap = rsm.onSapChanged((next) => {
+      receivedSap = true
+
+      if (live && next.scope !== sap()?.scope) setSapError(undefined)
+
       if (live) setSap(next)
     })
 
@@ -42,7 +55,7 @@ export function createRsmAccount() {
     void rsm
       .sapStatus()
       .then((next) => {
-        if (live) setSap(next)
+        if (live && !receivedSap) setSap(next)
       })
       .catch(() => undefined)
 
@@ -75,18 +88,20 @@ export function createRsmAccount() {
   }
 
   const performSap = (action: () => Promise<RsmSapStatus>): Promise<boolean> => {
+    const scope = sap()?.scope
     setSapBusy(true)
     setSapError(undefined)
 
     return action()
       .then(
         (next) => {
+          if (next.scope !== scope || sap()?.scope !== scope) return false
           setSap(next)
 
           return true
         },
         (error) => {
-          setSapError(sapErrorKey(error))
+          if (sap()?.scope === scope) setSapError(sapErrorKey(error))
 
           return false
         },
@@ -108,8 +123,11 @@ export function createRsmAccount() {
     sapError,
     sapBusy,
     refreshSap,
-    saveSap: (update: RsmSapUpdate) => rsm && performSap(() => rsm.setSapConfig(update)),
-    restartSap: () => rsm && performSap(() => rsm.restartSap()),
+    testSap: (scope: string, input: RsmSapInput) => rsm?.testSapConnection(scope, input),
+    saveSap: (update: RsmSapUpdate, scope = sap()?.scope ?? "") =>
+      rsm && performSap(() => rsm.setSapConfig(scope, update)),
+    controlSap: (action: RsmSapAction, gateway?: "abap" | "pyrfc") =>
+      rsm && performSap(() => rsm.controlSap(sap()?.scope ?? "", action, gateway)),
   }
 }
 

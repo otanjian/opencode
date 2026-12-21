@@ -123,9 +123,12 @@ async function updateDocument(directory: string, config: RsmModel.Managed | unde
   const owned = Schema.decodeUnknownSync(Schema.fromJsonString(fields))(previous)
   const servers = { ...local.mcp?.servers }
   const next: Record<string, string> = {}
+  const replaced = new Set<string>()
 
   for (const [name, server] of Object.entries(servers)) {
-    if (owned[name] === keyOf([JSON.stringify(server)])) delete servers[name]
+    if (owned[name] !== keyOf([JSON.stringify(server)])) continue
+    replaced.add(name)
+    delete servers[name]
   }
 
   for (const [name, server] of Object.entries(mcp ?? {})) {
@@ -142,7 +145,7 @@ async function updateDocument(directory: string, config: RsmModel.Managed | unde
 
   if (JSON.stringify(next) !== previous) await save(index, JSON.stringify(next))
 
-  return Object.keys(next)
+  return { names: Object.keys(next), replaced }
 }
 
 export function createDesktopRuntime(options: {
@@ -171,7 +174,13 @@ export function createDesktopRuntime(options: {
 
   const workers = new Map<
     string,
-    { agent: string; ready: Promise<RsmAgentResult>; stop: () => void; revision: string } & Managed
+    {
+      agent: string
+      ready: Promise<RsmAgentResult>
+      stop: () => void
+      revision: string
+      refresh: () => Promise<void>
+    } & Managed
   >()
 
   let account:
@@ -184,12 +193,14 @@ export function createDesktopRuntime(options: {
   let managedConfig: RsmModel.Managed | undefined
 
   // Writes for one directory are serialized so a quick refresh cannot leave the older document on disk.
-  const writes = new Map<string, Promise<string[]>>()
+  const writes = new Map<string, Promise<Awaited<ReturnType<typeof updateDocument>>>>()
 
   function writeConfig(directory: string, config: RsmModel.Managed | undefined, mcp?: McpServers) {
     const previous = writes.get(directory) ?? Promise.resolve()
 
-    const next = previous.then(() => updateDocument(directory, config, mcp)).catch(() => [])
+    const next = previous
+      .then(() => updateDocument(directory, config, mcp))
+      .catch(() => ({ names: Array<string>(), replaced: new Set<string>() }))
 
     writes.set(directory, next)
 
@@ -227,13 +238,13 @@ export function createDesktopRuntime(options: {
     const workspace = existing?.manifest?.instance_id === manifest.instance_id ? existing.workspaceRevision : undefined
     const server = "rsm:" + keyOf([id, workspace ?? revision])
     const active = workers.get(id)
-    // The agent's own MCP servers (currently the local SAP gateways) are written before its service reads the config.
-    // A gateway restart can change their URLs, so a cached service only stays when they did not.
     const mcp = options.mcp?.(manifest)
-    const servers = JSON.stringify(mcp ?? null)
 
-    if (request.action === "launch" && active?.revision === revision && JSON.stringify(active.mcp ?? null) === servers)
+    if (request.action === "launch" && active?.revision === revision) {
+      await active.refresh()
+
       return active.ready
+    }
 
     if (request.action === "launch" && active) active.stop()
 
@@ -341,6 +352,9 @@ export function createDesktopRuntime(options: {
 
     const remove = () => {
       if (workers.get(id)?.stop !== stop) return
+      const worker = workers.get(id)
+
+      if (worker?.mcp) void writeConfig(worker.config, managedConfig)
       workers.delete(id)
       const endpoint = endpoints.get(server)
       endpoints.delete(server)
@@ -352,6 +366,40 @@ export function createDesktopRuntime(options: {
 
     // The catalog document must exist before the service reads its configuration at boot.
     const managedServers = await writeConfig(config, managedConfig, mcp)
+    let service: ReturnType<typeof OpenCode.make> | undefined
+    let updating = Promise.resolve()
+
+    // Update the live Location in place. Restarting its worker interrupts unrelated requests in the same chat.
+    async function refresh() {
+      if (!service || abort.aborted) return
+      const desired = options.mcp?.(manifest)
+
+      if (JSON.stringify(entry.mcp) === JSON.stringify(desired)) return
+      const allowed = desired && (await authorize({ kind: "model" }))
+      const updated = allowed ? desired : undefined
+      const location = { directory }
+      const signal = AbortSignal.any([abort, AbortSignal.timeout(10000)])
+      const before = await service.mcp.list({ location }, { signal })
+      const document = await writeConfig(config, managedConfig, updated)
+
+      for (const server of document.replaced) {
+        if (!document.names.includes(server) && before.data.some((item) => item.name === server))
+          await service.experimental.mcp.remove({ server, location }, { signal })
+      }
+
+      for (const server of document.names) {
+        const value = updated?.[server]
+        const previous = before.data.find((item) => item.name === server)
+
+        if (!value || (previous && (!document.replaced.has(server) || previous.status.status === "disabled"))) continue
+
+        if (entry.mcp?.[server]?.url !== value.url || !previous)
+          await service.experimental.mcp.add({ server, location, config: value }, { signal })
+      }
+
+      entry.mcp = updated
+    }
+
     let childRef: ReturnType<typeof spawn> | undefined
 
     const ready = (async (): Promise<RsmAgentResult> => {
@@ -377,7 +425,7 @@ export function createDesktopRuntime(options: {
         instructions: manifest.instructions,
         model: model?.includes("/") ? model : null,
         tools,
-        mcp: managedServers,
+        mcp: managedServers.names,
         server_tools: serverTools,
         plugins: manifest.desktop_plugins ?? [],
         skills,
@@ -506,6 +554,7 @@ export function createDesktopRuntime(options: {
           headers: { Authorization: "Basic " + Buffer.from("opencode:" + password).toString("base64") },
         })
 
+        service = client
         const agents = await client.agent.list({ location: { directory } }, { signal: abort })
 
         if (agents.data.every((agent) => agent.id !== id)) throw new Error("Enterprise agent registration failed")
@@ -561,6 +610,11 @@ export function createDesktopRuntime(options: {
       revision,
       config,
       mcp,
+      refresh: (): Promise<void> => {
+        updating = updating.then(refresh).catch(() => undefined)
+
+        return updating
+      },
       send: (next: RsmModel.Managed | undefined) => {
         if (childRef) sendModel(childRef, next)
       },
@@ -570,6 +624,8 @@ export function createDesktopRuntime(options: {
 
     try {
       const result = await ready
+
+      if (result.status === "ready") await entry.refresh()
 
       if (result.status !== "ready" && workers.get(id) === entry) workers.delete(id)
 
@@ -765,6 +821,7 @@ export function createDesktopRuntime(options: {
 
   return {
     activate,
+    refreshMcp: () => Promise.all([...workers.values()].map((worker) => worker.refresh())),
     invalidate(agent: string) {
       for (const worker of workers.values()) {
         if (worker.agent === agent) worker.stop()

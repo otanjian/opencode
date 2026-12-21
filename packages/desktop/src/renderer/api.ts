@@ -117,8 +117,9 @@ export const api: ElectronAPI = {
     logout: () => invoke("RsmLogout"),
     onChanged: (callback) => listen("RsmStatusChanged", (event) => callback(event.status)),
     sapStatus: () => invoke("RsmGetSapStatus"),
-    setSapConfig: (update) => invoke("RsmSetSapConfig", update),
-    restartSap: () => invoke("RsmRestartSap"),
+    testSapConnection: (scope, input) => invoke("RsmTestSapConnection", { scope, input }),
+    setSapConfig: (scope, update) => invoke("RsmSetSapConfig", { scope, update }),
+    controlSap: (scope, action, gateway) => invoke("RsmControlSap", { scope, action, ...(gateway && { gateway }) }),
     onSapChanged: (callback) => listen("RsmSapChanged", (event) => callback(event.status)),
   },
 }

@@ -12,6 +12,7 @@ test("shows the selected tenant and its role permission items", async ({ mount }
   const component = await mount("app-dialog-settings--enterprise-account-member")
 
   await expect(component.getByText("@member")).toBeVisible()
+  await expect(component.getByText(/SAP MCP|rsmCode/)).toHaveCount(0)
   await expect(component.locator('[data-action="settings-rsm-tenant"]')).toBeVisible()
   await expect(component.locator(".settings-account-permission")).toHaveText(["project.read", "session.write"])
   await expect(component.getByText("2 role permission items in this tenant.")).toBeVisible()

@@ -114,3 +114,26 @@ test("the public tool catalog has its own permission and excludes local gateways
   await expect(view.locator('p[role="status"]')).toHaveText("You don’t have permission to view this catalog.")
   await expect(view.getByRole("listitem")).toHaveCount(0)
 })
+
+test("a failed companion leaves the assistant installed and has a separate clickable retry", async ({ mount }) => {
+  const view = await mount("agent-directory--sap")
+  const card = view.getByRole("listitem")
+  await expect(
+    card.getByText("Installing this assistant also installs and starts SAP MCP on this computer."),
+  ).toBeVisible()
+  await card.getByRole("button", { name: "Install", exact: true }).click()
+  await expect(card.getByText("Installed", { exact: true })).toBeVisible()
+  await expect(card.getByText(/SAP download interrupted/)).toBeVisible()
+  await card.getByRole("button", { name: "Retry local SAP", exact: true }).click({ timeout: 3500 })
+  await expect(card.getByText("Local SAP MCP is running")).toBeVisible()
+  await expect(view.locator("output")).toBeEmpty()
+  await card.getByRole("button", { name: "Start a session with SAP Assistant" }).click()
+  await expect(view.locator("output")).toHaveText("native-SAP Assistant")
+})
+
+test("Tools only lists catalog items, while local SAP management lives in Extensions", async ({ mount }) => {
+  const view = await mount("agent-directory--tools")
+  await expect(view.getByRole("listitem")).toHaveCount(2)
+  await expect(view.getByRole("region", { name: /SAP MCP/ })).toHaveCount(0)
+  await expect(view.getByText(/rsmCode|127\.0\.0\.1|Start with the desktop/)).toHaveCount(0)
+})

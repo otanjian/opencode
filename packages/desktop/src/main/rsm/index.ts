@@ -1,6 +1,7 @@
 export * as Rsm from "./index"
 
-import { app, safeStorage, shell } from "electron"
+import { app, safeStorage, session, shell } from "electron"
+import { trustReleaseCertificate } from "@opencode/util/desktop-update"
 import path from "node:path"
 import { DesktopCli } from "../service/desktop-cli"
 import { SidecarCredentials } from "../service/sidecar-credentials"
@@ -38,8 +39,9 @@ export const layer = Layer.effect(
     const sap = createSapMcp({
       get: (name, key) => storage.state.get(name, key),
       set: (name, key, value) => storage.state.set(name, key, value),
-      flush: () => storage.flush(),
+      flush: storage.state.flush,
       home: app.getPath("home"),
+      components: path.join(app.getPath("userData"), "components"),
       onChange: broadcastSap,
       secret: {
         available: () => safeStorage.isEncryptionAvailable(),
@@ -61,6 +63,7 @@ export const layer = Layer.effect(
     })
 
     function broadcastSap() {
+      void runtime.refreshMcp()
       const status = sap.status()
 
       for (const win of getRendererWindows()) emitIpcEvent(win.webContents, new RsmSapChanged({ status }))
@@ -71,12 +74,25 @@ export const layer = Layer.effect(
     }
 
     const broker = createRsmBroker({
+      sap: {
+        ...sap,
+        request: (url, init) => {
+          const downloads = session.fromPartition("rdai-sap-components", { cache: false })
+          downloads.setCertificateVerifyProc(({ hostname, errorCode, certificate }, respond) =>
+            respond(trustReleaseCertificate(hostname, errorCode, certificate) ? 0 : -3),
+          )
+
+          return downloads.fetch(url, init)
+        },
+      },
       endpoints: runtime.endpoints,
       runtime: runtime.activate,
       installations,
       openExternal: (url) => shell.openExternal(url),
       focus: () => focusWindow(getLastFocusedWindow(), app),
       returnUrl: () => {
+        // LaunchServices opens a bare Electron shell when a cached development bundle handles the URL.
+        if (!app.isPackaged && process.env.OPENCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION === "1") return
         const window = getLastFocusedWindow()
 
         // A verification process can open the installed app without claiming its protocol.
@@ -104,14 +120,12 @@ export const layer = Layer.effect(
       }),
     })
 
-    // The SAP gateways start with the desktop; their state is observable from Settings > Account.
-    void sap.start()
-
     yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
+      Effect.promise(() => {
         broker.dispose()
         runtime.dispose()
-        sap.dispose()
+
+        return sap.dispose()
       }),
     )
 

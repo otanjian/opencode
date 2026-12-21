@@ -115,6 +115,7 @@ export type RsmWorkbenchAgent = {
   readonly avatar: string | null
   readonly tags: readonly string[]
   readonly canChat: boolean
+  readonly sap?: boolean
 }
 
 export type RsmWorkbench =
@@ -168,54 +169,73 @@ export type RsmAgentResult =
         | "failed"
     }
 
+export type RsmSapInput = {
+  gateway: "abap" | "pyrfc"
+  address: string
+  sysnr: string
+  client: string
+  user: string
+  language: string
+  verifySSL: boolean
+  password?: string
+}
+
+export type RsmSapResult = "adt" | "pyrfc" | "failed" | "timeout"
+
+export type RsmSapConnection = Omit<RsmSapInput, "password"> & { hasPassword: boolean }
+
 /** One local SAP MCP gateway the desktop supervises. */
 export type RsmSapServer = {
   id: "abap" | "pyrfc"
-  url: string
-  status: "stopped" | "starting" | "running" | "failed" | "external"
-  detail?: string
+  status: "stopped" | "starting" | "running" | "failed" | "detected" | "external"
+  connection?: RsmSapConnection
+  issue?: RsmSapIssue
 }
 
 export type RsmSapSettings = {
   enabled: boolean
-  root: string
   configured: boolean
-  abapPort: number
-  pyrfcPort: number
-  host: string
-  port: number
-  sysnr: string
-  client: string
-  user: string
-  hasPassword: boolean
-  https: boolean
-  insecure: boolean
-  language: string
   agents: readonly string[]
 }
 
+export type RsmSapIssue =
+  | "source"
+  | "network"
+  | "expired"
+  | "denied"
+  | "platform"
+  | "integrity"
+  | "storage"
+  | "dependency"
+  | "port"
+  | "gateway"
+  | "credentials"
+  | "missing"
+
+export type RsmSapAction =
+  | "install"
+  | "update"
+  | "start"
+  | "stop"
+  | "restart"
+  | "retry"
+  | "external"
+  | "import"
+  | "uninstall"
+
 export type RsmSapStatus = {
+  scope: string
+  component: "none" | "managed" | "local"
+  version?: string
+  legacy: boolean
+  restartRequired: boolean
+  operation?: RsmSapAction
+  issue?: RsmSapIssue
   settings: RsmSapSettings
   servers: readonly RsmSapServer[]
 }
 
-/** A partial update. An absent field is unchanged; `password: ""` clears the stored one. */
-export type RsmSapUpdate = Partial<{
-  enabled: boolean
-  root: string
-  abapPort: number
-  pyrfcPort: number
-  host: string
-  port: number
-  sysnr: string
-  client: string
-  user: string
-  password: string
-  https: boolean
-  insecure: boolean
-  language: string
-  agents: string[]
-}>
+export type RsmSapUpdate = { connection?: RsmSapInput; enabled?: boolean }
 
 export type RsmPlatform = {
   agentAction(request: RsmAgentRequest): Promise<RsmAgentResult>
@@ -235,7 +255,8 @@ export type RsmPlatform = {
   /** Every snapshot the main process publishes, for every window. */
   onChanged(listener: (status: RsmStatus) => void): () => void
   sapStatus(): Promise<RsmSapStatus>
-  setSapConfig(update: RsmSapUpdate): Promise<RsmSapStatus>
-  restartSap(): Promise<RsmSapStatus>
+  testSapConnection(scope: string, input: RsmSapInput): Promise<RsmSapResult>
+  setSapConfig(scope: string, update: RsmSapUpdate): Promise<RsmSapStatus>
+  controlSap(scope: string, action: RsmSapAction, gateway?: "abap" | "pyrfc"): Promise<RsmSapStatus>
   onSapChanged(listener: (status: RsmSapStatus) => void): () => void
 }

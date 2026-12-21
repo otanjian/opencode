@@ -1,13 +1,18 @@
 import { createSignal, Show } from "solid-js"
 import { DialogLabRuntime } from "@/lab/dialog-runtime"
 import type { Platform } from "@/runtime/platform/platform"
-import type { RsmAgentCatalog, RsmStatus, RsmWorkbench } from "@/runtime/platform/rsm"
+import type { RsmAgentCatalog, RsmSapStatus, RsmStatus, RsmWorkbench } from "@/runtime/platform/rsm"
 import { Tabs } from "@opencode/ui/tabs"
 import { CatalogTabs } from "./route"
 
 export default { title: "Agent directory", id: "agent-directory" }
 
-function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section?: "agents" | "skills" | "tools" }) {
+function TeamCatalog(props: {
+  sap?: boolean
+  showcase?: boolean
+  permissions?: boolean
+  section?: "agents" | "skills" | "tools"
+}) {
   const teams = ["North", "South"].map((name) => ({ id: name, name, code: name }))
   let team = teams[0]!
   let notify = (_value: RsmStatus) => {}
@@ -50,26 +55,25 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
   let library: "syncing" | "synced" | "refreshing" | "updated" = "syncing"
   let changed = (_section: "skills" | "tools") => {}
 
-  const sapSnapshot = async () => ({
+  let sapListener = (_state: RsmSapStatus) => {}
+
+  let sap: RsmSapStatus = {
+    scope: "lab",
+    component: "none" as const,
+    legacy: false,
+    restartRequired: false,
     settings: {
       enabled: false,
-      root: "",
       configured: false,
-      abapPort: 8110,
-      pyrfcPort: 8200,
-      host: "",
-      port: 44300,
-      sysnr: "00",
-      client: "",
-      user: "",
-      hasPassword: false,
-      https: true,
-      insecure: false,
-      language: "EN",
       agents: [],
     },
-    servers: [],
-  })
+    servers: [
+      { id: "abap", status: "stopped" },
+      { id: "pyrfc", status: "stopped" },
+    ],
+  }
+
+  const sapSnapshot = async () => sap
 
   const platform: Platform = {
     platform: "web",
@@ -88,6 +92,11 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
         if (action === "install") {
           installed.add(id)
           notify(status())
+
+          if (props.sap) {
+            sap = { ...sap, issue: "network" }
+            sapListener(sap)
+          }
         }
 
         return installed.has(id) ? { status: "ready", localId: "native-" + id, server: "lab" } : { status: "missing" }
@@ -162,9 +171,31 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
         }
       },
       sapStatus: sapSnapshot,
+      testSapConnection: async () => "failed",
       setSapConfig: sapSnapshot,
-      restartSap: sapSnapshot,
-      onSapChanged: () => () => undefined,
+      controlSap: async (_scope, action) => {
+        const configured = action !== "uninstall"
+        sap = {
+          ...sap,
+          component: configured ? "managed" : "none",
+          issue: undefined,
+          settings: { ...sap.settings, configured },
+          servers: sap.servers.map((item) => ({
+            ...item,
+            status: action === "retry" || action === "start" ? "running" : "stopped",
+          })),
+        }
+        sapListener(sap)
+
+        return sap
+      },
+      onSapChanged: (listener) => {
+        sapListener = listener
+
+        return () => {
+          sapListener = () => {}
+        }
+      },
       listWorkbench: async (): Promise<RsmWorkbench> => ({
         status: "ready",
         installed: [...installed],
@@ -211,7 +242,8 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
                   tags,
                   canChat: true,
                 }))
-              : ["Auditor", "Planner"].map((name) => ({
+              : (props.sap ? ["SAP Assistant"] : ["Auditor", "Planner"]).map((name) => ({
+                  sap: props.sap,
                   id: name,
                   name,
                   description: "",
@@ -286,6 +318,8 @@ function TeamCatalog(props: { showcase?: boolean; permissions?: boolean; section
     </DialogLabRuntime>
   )
 }
+
+export const Sap = { render: () => <TeamCatalog sap /> }
 
 export const Teams = { render: () => <TeamCatalog /> }
 

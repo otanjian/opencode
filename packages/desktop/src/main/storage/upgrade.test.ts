@@ -52,7 +52,8 @@ test("preserves committed WAL entries, draft attachments, encrypted settings, te
   desktop.db.$client.exec(`
     INSERT INTO document VALUES ('draft', '{"blob":{"id":"abc"}}');
     INSERT INTO blob VALUES ('abc', x'010203', 42);
-    INSERT INTO state VALUES ('settings','sap','safe:encrypted',42);
+    INSERT INTO state VALUES ('rsm-sap','config','{"enabled":true,"passwordCipher":"safe:encrypted"}',42);
+    INSERT INTO state VALUES ('rsm-sap','component','{"name":"sap-Abc123","version":"1.0.0"}',42);
     INSERT INTO rsm_agent_install (origin, user_id, tenant_id, agent_id, revision) VALUES ('origin','user','tenant','agent','version');
   `)
   await writeFile(path.join(root, "opencode.settings"), '{"keepServiceRunning":false}')
@@ -64,6 +65,9 @@ test("preserves committed WAL entries, draft attachments, encrypted settings, te
     sessions(path.join(root, path.dirname(agent), "workspace", "sessions.db"), "unrelated"),
   ])
 
+  const component = path.join(root, "components", "sap-Abc123", "site")
+  await mkdir(component, { recursive: true })
+  await writeFile(path.join(component, "module.py"), "existing")
   const id = await prepareUpgrade(root, "0.0.2", service)
   connections.forEach((db) => db.close())
   desktop.close()
@@ -89,6 +93,9 @@ test("preserves committed WAL entries, draft attachments, encrypted settings, te
   await openUpgrade(root, "0.0.3", service)
   await openUpgrade(root, "0.0.3", service)
   expect((await readdir(path.dirname(base))).sort()).toEqual([id, "version"])
+  expect(await readdir(base)).not.toContain("components")
+  expect(await readFile(path.join(component, "module.py"), "utf8")).toBe("existing")
+  expect(rows(file, "SELECT * FROM state")).toEqual(rows(saved, "SELECT * FROM state"))
 })
 
 test("first manual upgrade protects a pre-journal database before the early window migration and keeps two snapshots", async () => {
